@@ -53,12 +53,18 @@ jobs:
     # branch called `main` also produces a successful "CI/CD Pipeline" run with
     # head_branch == main. Without these checks that run would release the
     # fork's commit with the App token. Keep both checks.
-    # workflow_dispatch stays allowed: only users with write access can start it.
+    # workflow_dispatch is deliberately NOT allowed: a manual CI run on main can
+    # pass skip_tests=true and still end `success`, and the workflow_run payload
+    # does not carry the dispatch inputs, so this job cannot tell a tested run
+    # from an untested one. Releases follow pushes to main only (#509 review).
     if: >-
       ${{ github.event.workflow_run.conclusion == 'success'
-          && (github.event.workflow_run.event == 'push'
-              || github.event.workflow_run.event == 'workflow_dispatch')
+          && github.event.workflow_run.event == 'push'
           && github.event.workflow_run.head_repository.full_name == github.repository }}
+    # Two merges to main close together must not race to the same version.
+    concurrency:
+      group: auto-release
+      cancel-in-progress: false
 
     steps:
       - name: Generate GitHub App token
@@ -84,6 +90,13 @@ jobs:
         run: |
           MSG=$(git log -1 --pretty=%s)
           echo "Head commit: $MSG"
+          # A CI re-run on an already released commit (V_main == V_tag) would
+          # otherwise cut a patch release with no changes in it.
+          if [ -n "$(git tag --points-at HEAD --list 'v*')" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Head already carries a release tag; nothing to release."
+            exit 0
+          fi
           if printf '%s' "$MSG" | grep -q '^chore(release): bump version'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Head is a release bump commit — skipping to avoid a release loop."
@@ -149,44 +162,51 @@ jobs:
           echo "::error::main is at $V_MAIN but the latest release is $V_TAG — refusing to publish a regression. Back-merge main into development (and resolve the version) before merging to main."
           exit 1
 
-      - name: Push bump commit
-        if: steps.guard.outputs.skip != 'true' && steps.decide.outputs.mode == 'patch-bump'
-        env:
-          APP_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          set -euo pipefail
-          git push "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
-
+      # The only step that holds the App token. The bump commit (patch-bump
+      # mode) and the tag go up in ONE atomic push, so main can never end up
+      # bumped but untagged (the recursion guard would then skip every retry).
       - name: Tag and push
         if: steps.guard.outputs.skip != 'true'
         env:
           APP_TOKEN: ${{ steps.token.outputs.token }}
           VERSION: ${{ steps.decide.outputs.version }}
+          MODE: ${{ steps.decide.outputs.mode }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release v$VERSION"
-          git push "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "v$VERSION"
+          REFS=("refs/tags/v$VERSION")
+          if [ "$MODE" = "patch-bump" ]; then
+            REFS=("HEAD:refs/heads/main" "${REFS[@]}")
+          fi
+          git push --atomic "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${REFS[@]}"
 
+      # The release is created with the default token (contents: write above).
+      # The pinned action ignores a GITHUB_TOKEN env in favour of its `token`
+      # input, which defaults to github.token; say so explicitly. Nothing
+      # listens for `release` events, so the App token is not needed here.
       - name: Create GitHub Release
+        id: release
         if: steps.guard.outputs.skip != 'true'
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
+          token: ${{ github.token }}
           tag_name: v${{ steps.decide.outputs.version }}
           name: v${{ steps.decide.outputs.version }}
           generate_release_notes: true
           draft: false
           prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
 
       - name: Summary
         if: always()
         run: |
-          if [ "${{ steps.guard.outputs.skip }}" = "true" ]; then
+          if [ "${{ steps.release.outcome }}" != "success" ] && [ "${{ steps.guard.outputs.skip }}" != "true" ]; then
+            echo "### ❌ Auto-Release Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "No release was published. See the failed step above." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.guard.outputs.skip }}" = "true" ]; then
             echo "### ⏭️ Auto-Release Skipped" >> "$GITHUB_STEP_SUMMARY"
-            echo "Head commit is a version bump; no release created (recursion guard)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Head commit is a version bump or is already tagged; no release created (recursion guard)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### 🎉 Release Complete (${{ steps.decide.outputs.mode }})" >> "$GITHUB_STEP_SUMMARY"
             echo "- **Version:** v${{ steps.decide.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
