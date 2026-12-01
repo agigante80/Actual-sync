@@ -181,7 +181,9 @@ describe('documented attestation verify command (#520)', () => {
     test('ci-cd.yml is not callable (workflow_call would let a caller sign under this workflow identity)', () => {
         // The signer regex pins the signing workflow file, not the workflow that called it.
         const yml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci-cd.yml'), 'utf8');
-        expect(yml).not.toMatch(/^\s*workflow_call\s*:/m);
+        // Any non-comment mention counts, so block, flow (`on: [push, workflow_call]`) and scalar forms all fail.
+        const code = yml.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+        expect(code).not.toMatch(/\bworkflow_call\b/);
     });
 
     test('the documented minimum gh version is 2.97.0 or newer', () => {
