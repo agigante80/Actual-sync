@@ -1,7 +1,7 @@
 /**
  * Pins cronstrue's output for the cron strings the app shows (#511).
  * syncService.js passes sj.schedule to cronstrue.toString for the dashboard
- * (cronHuman) and the Telegram schedule listing. The strings below are the
+ * (cronHuman) and the startup notification. The strings below are the
  * schedules in the docs and config examples. A cronstrue bump that rewords
  * any of them fails here instead of changing the dashboard silently.
  */
