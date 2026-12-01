@@ -167,6 +167,7 @@ Full documentation available at:
 - **Image Size**: 229MB
 - **User**: actualuser (UID 1001, non-root)
 - **Hardening**: tested with `--cap-drop ALL` plus CHOWN, SETUID, SETGID and `no-new-privileges`; the node process runs with no capability. Details: https://github.com/agigante80/Actual-sync/blob/main/docs/DOCKER_DEPLOYMENT.md#container-hardening-253
+- **Tags**: `latest` and `X.Y.Z` are release builds from a `v*` tag, `main` is the latest merge to the production branch, `development` is the development branch
 - **Exposed Ports**: 3000 (health checks)
 - **Volumes**: `/app/config`, `/app/data`, `/app/logs`
 - **Attested**: each image carries a signed build provenance attestation and an SPDX SBOM. How to verify them (the pinned command, the minimum `gh` version and what a pass looks like) is in the [verification guide](https://github.com/agigante80/Actual-sync/blob/main/docs/DOCKER_DEPLOYMENT.md#verifying-the-image).

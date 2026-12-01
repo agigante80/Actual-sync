@@ -147,7 +147,7 @@ org.opencontainers.image.version=1.4.1-dev+abcdef7
 agigante80/actual-sync:1.4.0
 agigante80/actual-sync:1.4
 agigante80/actual-sync:1
-agigante80/actual-sync:latest
+agigante80/actual-sync:latest   # published by the v* tag build, only for the highest stable tag
 ghcr.io/agigante80/actual-sync:1.4.0
 ghcr.io/agigante80/actual-sync:latest
 ```
@@ -176,7 +176,7 @@ ghcr.io/agigante80/actual-sync:latest
 3. **GitHub Actions automatically**:
    - Builds Docker images with `1.5.0` tags
    - Publishes to Docker Hub and GHCR
-   - Marks images as stable (`:latest` tag)
+   - Marks images as stable (`:latest` tag, set by the `v*` tag build only, and only for the highest stable tag)
 
 ### Automated Bumping (Optional)
 

@@ -466,6 +466,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All tags are needed: Generate Docker tags adds `latest` only when
+          # this tag is the highest stable v* tag (#524).
+          fetch-depth: 0
 
       # The helper images are pinned by digest too (index digests, resolved
       # 2026-12-01): tonistiigi/binfmt:latest and moby/buildkit:buildx-stable-1.
@@ -474,6 +478,9 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          # The action restores and saves the binfmt image through the Actions
+          # cache by default; a tag build must not read or write that cache (#524).
+          cache-image: false
           image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
@@ -499,8 +506,11 @@ jobs:
         # The dispatch input reaches the script only through env: (#510), so
         # the shell never parses it as code. It is checked before any tag is
         # built; the build and push steps come after this one.
+        # REF_NAME is the second env entry (#524): the tag name reaches the
+        # script through env too, never interpolated into the script text.
         env:
           SUFFIX: ${{ github.event.inputs.docker_tag_suffix }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ -n "$SUFFIX" ]] && ! [[ "$SUFFIX" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
             echo '::error::docker_tag_suffix must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$'
@@ -510,22 +520,35 @@ jobs:
           DOCKER_HUB_IMAGE="${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}"
           GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}"
           
-          # Base tags (using Docker-safe version)
-          TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
-          
-          # Add branch-specific tags
+          # Tag set by ref (#524). Only a v* tag build publishes X.Y.Z and
+          # latest; that build is uncached. A main push publishes only main,
+          # so a cached build can never own the release tags.
+          TAGS=""
           if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:main,${GHCR_IMAGE}:main"
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+            TAGS="${DOCKER_HUB_IMAGE}:main,${GHCR_IMAGE}:main"
           elif [[ "${{ github.ref }}" == "refs/heads/development" ]]; then
+            TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:development,${GHCR_IMAGE}:development"
+          else
+            TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
           fi
-          
-          # Add latest tag for version tag releases
-          if [[ "${{ needs.version.outputs.is_release }}" == "true" ]]; then
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+
+          # latest only when this v* tag is the highest stable semver tag, so
+          # a re-run or new tag on an older commit cannot roll latest back.
+          # A prerelease-looking tag never wins; no tags in the checkout
+          # (or no stable tag) fails closed: no latest, logged.
+          if [[ "${{ github.ref }}" =~ ^refs/tags/v ]]; then
+            STABLE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+            HIGHEST="$(git tag --sort=-v:refname -l 'v*' | grep -E "$STABLE" | head -1 || true)"
+            if [[ -z "$HIGHEST" ]]; then
+              echo "::warning::no stable v* tags in the checkout; not publishing latest"
+            elif [[ "$REF_NAME" =~ $STABLE ]] && [[ "$REF_NAME" == "$HIGHEST" ]]; then
+              TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+            else
+              echo "::notice::${REF_NAME} is not the highest stable tag (${HIGHEST}); not publishing latest"
+            fi
           fi
-          
+
           # Add custom suffix if provided
           if [[ -n "$SUFFIX" ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:${DOCKER_VERSION}-${SUFFIX},${GHCR_IMAGE}:${DOCKER_VERSION}-${SUFFIX}"
@@ -559,8 +582,13 @@ jobs:
           sbom: true
           build-args: |
             VERSION=${{ needs.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Tag builds use no shared cache (#524): a tag build falls back to
+          # the main cache, and a re-run of a release run would sign whatever
+          # it supplies. The non-empty value sits in the && operand because ''
+          # is falsy in expressions (the reversed form always yields the cache).
+          # refs/tags/ (not refs/tags/v) matches the job if: above.
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha' || '' }}
+          cache-to: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha,mode=max' || '' }}
           labels: |
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.created=${{ github.event.head_commit.timestamp }}
@@ -769,12 +797,12 @@ jobs:
       - name: Test Docker Hub image
         run: |
           echo "Pulling image from Docker Hub..."
-          docker pull ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }}
+          docker pull ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }}
           
           echo "Testing image..."
           docker run --rm \
             -e VERSION=${{ needs.version.outputs.version }} \
-            ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }} \
+            ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }} \
             node --version
           
           echo "✅ Docker Hub image is working"
@@ -782,12 +810,12 @@ jobs:
       - name: Test GHCR image
         run: |
           echo "Pulling image from GHCR..."
-          docker pull ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }}
+          docker pull ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }}
           
           echo "Testing image..."
           docker run --rm \
             -e VERSION=${{ needs.version.outputs.version }} \
-            ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }} \
+            ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }} \
             node --version
           
           echo "✅ GHCR image is working"
