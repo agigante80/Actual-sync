@@ -335,16 +335,41 @@ The attestation ties the image digest to the exact commit and workflow run
 that built it, so you can check that the tag you pulled was built by this
 repository and not re-tagged from somewhere else.
 
-**Check the provenance** with the GitHub CLI (`gh` 2.49 or newer). The command
-resolves the tag to its digest, fetches the attestation from the registry and
-checks the signature against GitHub's trust root:
+**Check the provenance** with the GitHub CLI (`gh` 2.97.0 or newer; older
+versions have a certificate-identity matching flaw, CVE-2026-64655). Verify the
+digest you pulled, not the tag: a tag is resolved at verify time and can point at
+a different image than the one you have. Get the digest from your local copy, then
+check it against the pinned signer:
 
 ```bash
-gh attestation verify oci://ghcr.io/agigante80/actual-sync:1.22.0 --repo agigante80/Actual-sync
+docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/agigante80/actual-sync:1.25.3
+gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
+  --repo agigante80/Actual-sync \
+  --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
+  --deny-self-hosted-runners \
+  --format json \
+  --jq 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")'
 ```
 
-Docker Hub works the same way with `oci://index.docker.io/agigante80/actual-sync:1.22.0`.
-A successful run ends with a line like:
+What the flags pin:
+
+- `--repo` scopes the attestation lookup to this repository.
+- `--cert-identity-regex` accepts only the `ci-cd.yml` workflow of this repository
+  at `refs/heads/main` or at a `refs/tags/vMAJOR.MINOR.PATCH` tag. The regex is
+  anchored at both ends, so `refs/heads/development`, `refs/heads/main-x` and
+  `refs/tags/v1.2.3-evil` are rejected. It is a regex and not `--source-ref`
+  because the published tags are written by both a `main` run and a tag run.
+- `--deny-self-hosted-runners` rejects attestations made on self-hosted runners.
+- `--format json --jq` reads the certificate's Build Trigger. Every release image
+  is built by a push, so a manually dispatched build (or a re-run of a manual
+  build) does not print `true`.
+
+The check passes only when the command exits 0 **and** prints `true`. Any other
+output (`false`, empty) or a non-zero exit is a failure: do not run the image. The
+command prints nothing else on success. Running the same command without the
+`--jq` line prints the human-readable block below. Drop only `--jq` and
+`--format json` for a look at the details, never `--cert-identity-regex`: a
+repository-only check also accepts an image built from any branch.
 
 ```
 ✓ Verification succeeded!
@@ -353,14 +378,26 @@ The following 2 attestations matched the policy criteria
 
 - Attestation #1
   - Build repo:..... agigante80/Actual-sync
-  - Build workflow:. .github/workflows/ci-cd.yml@refs/tags/v1.22.0
-  - Signer workflow: .github/workflows/ci-cd.yml@refs/tags/v1.22.0
+  - Build workflow:. .github/workflows/ci-cd.yml@refs/tags/v1.25.3
+  - Signer workflow: .github/workflows/ci-cd.yml@refs/tags/v1.25.3
 ```
 
-An image that was built elsewhere and pushed under the same tag has no matching
-attestation, and the command exits non-zero with `no attestations found`. Pin
-the digest the command printed in your compose file (`image: ghcr.io/agigante80/actual-sync@sha256:...`)
-if you want later pulls to keep matching what you verified.
+Docker Hub works the same way with `oci://index.docker.io/agigante80/actual-sync@sha256:<digest>`
+(use the digest of the Docker Hub copy). An image that has no attestation makes the
+command exit non-zero (gh reports no matching attestation); an attested image
+built from another ref (for example `development`) also exits non-zero. Pin the
+verified digest in your compose file
+(`image: ghcr.io/agigante80/actual-sync@sha256:...`) if you want later pulls to keep
+matching what you verified.
+
+**What a pass does not prove.** Provenance shows where an image was built, not
+that the build was authorised. Until the repository controls in
+[CI/CD](CI_CD.md#residual-risk) are applied, an identity with write access can
+still push `main` or a `v*` tag and obtain an attestation that passes this
+command. Attestations issued before this check was documented stay valid, and
+provenance does not show that an image is current (a write identity can re-point
+`:latest` to an older, validly attested release): pin a digest from the release
+notes if that matters to you.
 
 **Read the SBOM.** The SPDX SBOM is attached to each GitHub release as
 `actual-sync-vX.Y.Z-linux-amd64.spdx.json` (and `-linux-arm64`), so you can

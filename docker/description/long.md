@@ -169,7 +169,7 @@ Full documentation available at:
 - **Hardening**: tested with `--cap-drop ALL` plus CHOWN, SETUID, SETGID and `no-new-privileges`; the node process runs with no capability. Details: https://github.com/agigante80/Actual-sync/blob/main/docs/DOCKER_DEPLOYMENT.md#container-hardening-253
 - **Exposed Ports**: 3000 (health checks)
 - **Volumes**: `/app/config`, `/app/data`, `/app/logs`
-- **Attested**: each image carries a signed build provenance attestation and an SPDX SBOM. Verify with `gh attestation verify oci://index.docker.io/agigante80/actual-sync:<tag> --repo agigante80/Actual-sync`; see the [verification guide](https://github.com/agigante80/Actual-sync/blob/main/docs/DOCKER_DEPLOYMENT.md#verifying-the-image).
+- **Attested**: each image carries a signed build provenance attestation and an SPDX SBOM. How to verify them (the pinned command, the minimum `gh` version and what a pass looks like) is in the [verification guide](https://github.com/agigante80/Actual-sync/blob/main/docs/DOCKER_DEPLOYMENT.md#verifying-the-image).
 
 ## Support
 
