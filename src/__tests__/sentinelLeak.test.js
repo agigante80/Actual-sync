@@ -127,7 +127,9 @@ describe('sentinel values stay out of every sink (#450)', () => {
         jest.dontMock('@actual-app/api');
         jest.dontMock('rotating-file-stream');
         await new Promise(resolve => udp.close(resolve));
-        fs.rmSync(tmp, { recursive: true, force: true });
+        // st.end() finishes asynchronously, so a rotated or gzip file can still
+        // land in logs/ while this runs (ENOTEMPTY seen in CI). Retry the removal.
+        fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
 
     const loggingConfig = () => ({
