@@ -1297,10 +1297,13 @@ The repository gains a Deployments section, one entry per run of these jobs.
 **Metrics badges (#525).** `metrics-badges.yml` runs from a `workflow_run` of `Auto Release`
 on `main` only, in two jobs. `generate` runs npm and the test suite with no secrets and
 publishes the two badge files as job outputs. `push` (environment `release-app`) runs only
-`git` and `jq`, validates the outputs as untrusted data, and pushes the `[skip ci]` badge
+`git` and `jq`, validates the outputs as untrusted data (an exact raw-string pattern per
+file, matched with bash `[[ =~ ]]` before `jq` parses anything, then a `jq` shape check),
+and pushes the `[skip ci]` badge
 commit with the App token, so the ruleset bypass entry for the App covers it.
 `src/__tests__/metricsBadgesWorkflow.test.js` pins that `push` has no npm, no artifacts,
-no `${{` in any `run:` script and only `actions/checkout` and
+no `${{` in any `run:` script, fully qualified `refs/heads/main` in its checkout and push
+commands (a bare `main` can resolve to a tag), job-level `contents: read` on both jobs, and only `actions/checkout` and
 `actions/create-github-app-token` steps. Rollback: restore `GITHUB_TOKEN`,
 `contents: write`, the `v*` tag trigger and `workflow_dispatch` in the workflow; revert the
 `workflowEnvironments.test.js`, `defaultBranchDrift.test.js` and `defaultBranchDrift.js`

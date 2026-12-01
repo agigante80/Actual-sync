@@ -65,7 +65,7 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
 
@@ -89,8 +89,10 @@ jobs:
         id: read
         run: |
           set -euo pipefail
-          echo "coverage=$(jq -c . .github/badges/coverage.json)" >> "$GITHUB_OUTPUT"
-          echo "tests=$(jq -c . .github/badges/tests.json)" >> "$GITHUB_OUTPUT"
+          cov=$(jq -c . .github/badges/coverage.json)
+          tst=$(jq -c . .github/badges/tests.json)
+          echo "coverage=$cov" >> "$GITHUB_OUTPUT"
+          echo "tests=$tst" >> "$GITHUB_OUTPUT"
 
   push:
     needs: generate
@@ -108,7 +110,7 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
 
@@ -123,6 +125,19 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/badges"
           mkdir -p "$dir"
+          # Exact compact form that scripts/generate-badges.js emits through
+          # jq -c (key order schemaVersion, label, message, color). Matched on
+          # the raw string, before jq parses anything.
+          cov_re='^\{"schemaVersion":1,"label":"coverage","message":"[0-9]+(\.[0-9]+)?%","color":"(brightgreen|green|yellowgreen|yellow|orange)"\}$'
+          tests_re='^\{"schemaVersion":1,"label":"tests","message":"[0-9]+ passing","color":"(brightgreen|red)"\}$'
+          if ! [[ "$COVERAGE" =~ $cov_re ]]; then
+            echo "::error::coverage badge output does not match the expected shape"
+            exit 1
+          fi
+          if ! [[ "$TESTS" =~ $tests_re ]]; then
+            echo "::error::tests badge output does not match the expected shape"
+            exit 1
+          fi
           printf '%s' "$COVERAGE" > "$dir/coverage.json"
           printf '%s' "$TESTS" > "$dir/tests.json"
           for name in coverage tests; do
@@ -184,5 +199,5 @@ jobs:
           git add .github/badges/coverage.json .github/badges/tests.json
           git commit -m "chore(badges): refresh coverage + test-count metrics [skip ci]"
           url="https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git pull --rebase "$url" main
-          git push "$url" HEAD:main
+          git pull --rebase "$url" refs/heads/main
+          git push "$url" HEAD:refs/heads/main
