@@ -560,7 +560,6 @@ The pipeline uses `scripts/get_version.sh` to generate context-aware version str
 |------------|------------------|-------------|
 | `main` push | `1.0.0` | `main` |
 | `v1.0.0` tag push | `1.0.0` | `latest`, `1.0.0` |
-| `main` without tag | `1.0.0-main-abc1234` | `main`, `1.0.0-main-abc1234` |
 | `develop` | `1.0.0-dev-abc1234` | `develop`, `1.0.0-dev-abc1234` |
 | `feature/auth` | `1.0.0-feature-auth-abc1234` | `1.0.0-feature-auth-abc1234` |
 

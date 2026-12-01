@@ -158,7 +158,13 @@ describe('docker_tag_suffix check (#510)', () => {
     const m = step.run.match(/\[\[ "\$SUFFIX" =~ (\S+) \]\]/);
 
     it('reaches the script only through env:', () => {
-        expect(step.env).toEqual({ SUFFIX: '${{ github.event.inputs.docker_tag_suffix }}' });
+        // Exactly these two, deliberately (#524): REF_NAME carries the tag name
+        // for the latest-only-on-highest-tag check. Both reach the script as
+        // env, never as interpolated text. Add a third only with the same care.
+        expect(step.env).toEqual({
+            SUFFIX: '${{ github.event.inputs.docker_tag_suffix }}',
+            REF_NAME: '${{ github.ref_name }}',
+        });
     });
 
     it('is validated before any tag is built', () => {

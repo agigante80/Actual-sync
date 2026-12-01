@@ -466,6 +466,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All tags are needed: Generate Docker tags adds `latest` only when
+          # this tag is the highest stable v* tag (#524).
+          fetch-depth: 0
 
       # The helper images are pinned by digest too (index digests, resolved
       # 2026-12-01): tonistiigi/binfmt:latest and moby/buildkit:buildx-stable-1.
@@ -474,6 +478,9 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
+          # The action restores and saves the binfmt image through the Actions
+          # cache by default; a tag build must not read or write that cache (#524).
+          cache-image: false
           image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
@@ -499,8 +506,11 @@ jobs:
         # The dispatch input reaches the script only through env: (#510), so
         # the shell never parses it as code. It is checked before any tag is
         # built; the build and push steps come after this one.
+        # REF_NAME is the second env entry (#524): the tag name reaches the
+        # script through env too, never interpolated into the script text.
         env:
           SUFFIX: ${{ github.event.inputs.docker_tag_suffix }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ -n "$SUFFIX" ]] && ! [[ "$SUFFIX" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
             echo '::error::docker_tag_suffix must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$'
@@ -523,9 +533,20 @@ jobs:
             TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
           fi
 
-          # latest only on a version tag release
+          # latest only when this v* tag is the highest stable semver tag, so
+          # a re-run or new tag on an older commit cannot roll latest back.
+          # A prerelease-looking tag never wins; no tags in the checkout
+          # (or no stable tag) fails closed: no latest, logged.
           if [[ "${{ github.ref }}" =~ ^refs/tags/v ]]; then
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+            STABLE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+            HIGHEST="$(git tag --sort=-v:refname -l 'v*' | grep -E "$STABLE" | head -1 || true)"
+            if [[ -z "$HIGHEST" ]]; then
+              echo "::warning::no stable v* tags in the checkout; not publishing latest"
+            elif [[ "$REF_NAME" =~ $STABLE ]] && [[ "$REF_NAME" == "$HIGHEST" ]]; then
+              TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+            else
+              echo "::notice::${REF_NAME} is not the highest stable tag (${HIGHEST}); not publishing latest"
+            fi
           fi
 
           # Add custom suffix if provided

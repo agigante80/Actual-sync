@@ -69,7 +69,7 @@ const CONTEXT = {
 };
 
 /** Runs the real `Generate Docker tags` script; returns { tags, problems }. */
-function checkPublishedTags(text, ref, dockerVersion, suffix = '') {
+function checkPublishedTags(text, ref, dockerVersion, suffix = '', repoTags = null) {
     const step = publishSteps(text).find(s => s.name === 'Generate Docker tags');
     if (!step) throw new Error('docker-publish: step Generate Docker tags not found');
     const isRelease = ref === 'refs/heads/main' || ref.startsWith('refs/tags/v');
@@ -86,10 +86,30 @@ function checkPublishedTags(text, ref, dockerVersion, suffix = '') {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tags-'));
     const out = path.join(dir, 'output');
     fs.writeFileSync(out, '');
+    // repoTags: a scratch git repo with these tags (the job checks out all tags);
+    // null leaves a plain directory, the "checkout without tags" case.
+    // Git hooks (pre-commit, pre-push) export GIT_DIR and friends; without this
+    // the scratch repo commands would run against the real repository.
+    const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    if (repoTags) {
+        const git = (...a) => {
+            const g = spawnSync('git', a, { cwd: work, encoding: 'utf8', env: cleanEnv });
+            if (g.status !== 0) throw new Error(`git ${a.join(' ')}: ${g.stderr}`);
+        };
+        git('init', '-q');
+        git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'c');
+        for (const t of repoTags) git('tag', t);
+    }
     try {
         const r = spawnSync('bash', ['-c', script], {
-            cwd: dir,
-            env: { SUFFIX: suffix, GITHUB_OUTPUT: out, GITHUB_REF: ref },
+            cwd: work,
+            env: {
+                PATH: process.env.PATH, SUFFIX: suffix, GITHUB_OUTPUT: out, GITHUB_REF: ref,
+                REF_NAME: ref.replace(/^refs\/(heads|tags)\//, ''),
+                GIT_CEILING_DIRECTORIES: dir,
+            },
             encoding: 'utf8',
         });
         if (r.status !== 0) throw new Error(`script exited ${r.status}: ${r.stderr}${r.stdout}`);
@@ -211,11 +231,59 @@ describe('checkPublishedTags runs the real Generate Docker tags script (#524)', 
         });
     });
 
-    it('a v* tag push publishes X.Y.Z and latest', () => {
-        expect(checkPublishedTags(real, 'refs/tags/v1.25.4', '1.25.4')).toEqual({
+    it('the highest stable v* tag publishes X.Y.Z and latest', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.25.4', '1.25.4', '', ['v1.25.3', 'v1.25.4', 'v1.9.0'])).toEqual({
             tags: `${H}:1.25.4,${G}:1.25.4,${H}:latest,${G}:latest`,
             problems: [],
         });
+    });
+
+    it('an older tag publishes X.Y.Z but not latest', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.25.3', '1.25.3', '', ['v1.25.3', 'v1.25.4'])).toEqual({
+            tags: `${H}:1.25.3,${G}:1.25.3`,
+            problems: [],
+        });
+    });
+
+    it('compares versions, not strings (v1.9.0 is older than v1.10.0)', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.9.0', '1.9.0', '', ['v1.9.0', 'v1.10.0']).tags)
+            .toBe(`${H}:1.9.0,${G}:1.9.0`);
+    });
+
+    it('a prerelease-looking tag never wins latest', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.26.0-rc1', '1.26.0-rc1', '', ['v1.25.4', 'v1.26.0-rc1']).tags)
+            .toBe(`${H}:1.26.0-rc1,${G}:1.26.0-rc1`);
+    });
+
+    it('a prerelease tag does not block the stable tag from latest', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.25.4', '1.25.4', '', ['v1.25.4', 'v1.26.0-rc1']).tags)
+            .toBe(`${H}:1.25.4,${G}:1.25.4,${H}:latest,${G}:latest`);
+    });
+
+    it('a checkout without tags fails closed: no latest', () => {
+        expect(checkPublishedTags(real, 'refs/tags/v1.25.4', '1.25.4').tags)
+            .toBe(`${H}:1.25.4,${G}:1.25.4`);
+        expect(checkPublishedTags(real, 'refs/tags/v1.25.4', '1.25.4', '', []).tags)
+            .toBe(`${H}:1.25.4,${G}:1.25.4`);
+    });
+
+    it('rejects a latest that ignores the highest-tag check', () => {
+        const bad = real.replace('[[ "$REF_NAME" == "$HIGHEST" ]]', 'true');
+        expect(bad).not.toBe(real);
+        expect(checkPublishedTags(bad, 'refs/tags/v1.25.3', '1.25.3', '', ['v1.25.3', 'v1.25.4']).tags)
+            .toContain(':latest');
+    });
+
+    it('rejects a prerelease filter removed from the highest-tag lookup', () => {
+        const bad = real.replace(' | grep -E "$STABLE"', '');
+        expect(bad).not.toBe(real);
+        expect(checkPublishedTags(bad, 'refs/tags/v1.25.4', '1.25.4', '', ['v1.25.4', 'v1.26.0-rc1']).tags)
+            .not.toContain(':latest');
+    });
+
+    it('a main push with tags present still publishes only main', () => {
+        expect(checkPublishedTags(real, 'refs/heads/main', '1.25.4', '', ['v1.25.4']).tags)
+            .toBe(`${H}:main,${G}:main`);
     });
 
     it('development keeps its dev tags', () => {
@@ -245,6 +313,22 @@ describe('checkPublishedTags runs the real Generate Docker tags script (#524)', 
         const bad = real.replace('          DOCKER_VERSION="${{ needs.version.outputs.docker_version }}"', '          echo "${{ github.sha }}"\n          DOCKER_VERSION="${{ needs.version.outputs.docker_version }}"');
         expect(() => checkPublishedTags(bad, 'refs/heads/main', '1.25.4'))
             .toThrow(`${TAGS_STEP}: unmapped expression \${{ github.sha }}`);
+    });
+});
+
+describe('QEMU setup does not use the Actions cache (#524)', () => {
+    const qemu = (text) => publishSteps(text).find(s => s.name === 'Set up QEMU');
+
+    it('sets cache-image false', () => {
+        expect(qemu(real).with['cache-image']).toBe(false);
+    });
+
+    it('rejects cache-image removed or true', () => {
+        const removed = real.replace(/ *cache-image: false\n/, '');
+        expect(removed).not.toBe(real);
+        expect(qemu(removed).with['cache-image']).not.toBe(false);
+        const on = real.replace('cache-image: false', 'cache-image: true');
+        expect(qemu(on).with['cache-image']).not.toBe(false);
     });
 });
 

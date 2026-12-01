@@ -384,9 +384,18 @@ and `security-scan` builds are never pushed and stay unchanged.
 publish build are empty on any `refs/tags/` ref, so a tag build neither reads nor
 writes the shared Actions cache. A tag build would otherwise fall back to the
 `main` cache, and a re-run of a release run would sign whatever that cache
-supplies. `main` and `development` builds still use the cache. Only a `v*` tag
-build publishes `X.Y.Z` and `latest`, so every attestation for those two tags
-comes from an uncached build.
+supplies. The QEMU setup step sets `cache-image: false` for the same reason (the
+action otherwise restores and saves the binfmt image through the Actions cache).
+`main` and `development` builds still use the cache. Only a `v*` tag build
+publishes `X.Y.Z` and `latest`, so every attestation for those two tags comes
+from an uncached build.
+
+**`latest` follows the highest stable tag (#524)**: the job checks out all tags
+(`fetch-depth: 0`) and adds `latest` only when the tag being built equals the
+highest stable `vX.Y.Z` tag (`git tag --sort=-v:refname`, prerelease-looking tags
+ignored). A re-run or a new tag on an older commit therefore publishes its
+`X.Y.Z` but leaves `latest` alone. If the checkout has no stable tag, the step
+logs a warning and publishes no `latest`.
 
 What it proves: that this digest was produced by this workflow, at this commit,
 in this repository. What it does not prove: that the commit was reviewed, that
@@ -408,12 +417,13 @@ Verification steps for users are in
 | Branch/Tag | Docker Hub Tags | GHCR Tags |
 |------------|----------------|-----------|
 | `main` push | `main` | `main` |
-| `v*` tag push | `latest`, `1.0.0` | `latest`, `1.0.0` |
+| `v*` tag push | `1.0.0`, plus `latest` if it is the highest stable tag | same |
 | `development` | `1.0.0-dev-abc1234`, `development` | `1.0.0-dev-abc1234`, `development` |
 
 Between a merge to `main` and its tag build (minutes, `auto-release.yml` tags
 right after the merge), `latest` keeps pointing at the previous release and
-`X.Y.Z` does not exist yet; `main` stays pullable as the `main` tag.
+`X.Y.Z` does not exist yet; `main` stays pullable as the `main` tag. `latest` is
+set only when the tag is the highest stable `vX.Y.Z` tag.
 
 **Published Registries**:
 - **Docker Hub**: `<username>/actual-sync:<tag>`
@@ -1364,18 +1374,20 @@ A workflow pushed to any branch can still publish and sign a GHCR image with
 that the build was authorised; see
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
 
-Build cache (#524): for releases tagged after #524 reaches `main` (first
+Build cache (#524): for tags whose commit carries the #524 change (first
 covered version: to be filled in at release), the `X.Y.Z` and `latest`
 attestations come from uncached `v*` tag builds, and `main` builds publish only
 the `main` tag. `main` and `development` builds still use the shared cache.
 Tags `v1.25.3` and earlier keep the old workflow, because a manual dispatch or
-a re-run executes the workflow file at the commit of the ref it runs on. A
+a re-run executes the workflow file at the commit of the ref it runs on; the
+same holds for any new `v*` tag pushed on a commit older than the change, which
+runs the old, cached workflow. A
 dispatch on one of those tags, or a re-run of one of their push runs, can still
 publish and sign cached `X.Y.Z` and `latest` tags; the re-run window of the
 `v1.25.3` push run lasts until about 2026-12-31. Re-runs of pre-change `main`
 push runs (for example the `v1.25.3` merge run) behave the same way until
-about 2026-12-31: they can read the cache and move `latest` to a signer on
-`refs/heads/main`. A source-ref pin on the tag ref rejects that build, so it
+about 2026-12-31: they can read the cache, move `latest` to a signer on
+`refs/heads/main`, and republish `X.Y.Z`. A source-ref pin on the tag ref rejects that build, so it
 fails closed, but "`latest` always has a tag-ref signer" does not hold until
 that window ends. Only a check on the trigger of the signing run (push, not
 dispatch) excludes the dispatch route; that belongs to #520.
