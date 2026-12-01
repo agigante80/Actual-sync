@@ -92,11 +92,12 @@ describe('release secrets sit behind environments (#510)', () => {
             expect(r.problems).toEqual([]);
             matched.push(...r.matched);
         }
-        // Selector sanity: the five jobs (six references) the ticket names.
+        // Selector sanity: the six jobs (seven references) the ticket names.
         expect(matched.sort()).toEqual([
             'auto-release:APP_PRIVATE_KEY',
             'docker-hub-description:DOCKERHUB_TOKEN',
             'docker-publish:DOCKERHUB_TOKEN',
+            'push:APP_PRIVATE_KEY',
             'release-train:APP_PRIVATE_KEY',
             'retarget:APP_PRIVATE_KEY',
         ]);

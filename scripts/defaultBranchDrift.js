@@ -132,6 +132,14 @@ const CATALOGUE = [
         // `.github/badges/*` entry — this is not a documented platform rule
         // about this path, so there is no doc to cite.
         source: '.github/workflows/retarget-dependabot.yml'
+    },
+    {
+        // Same shape: metrics-badges.yml is workflow_run-only (#525), so it runs
+        // from the default branch's checkout and so does the script its
+        // generate job calls (npm run badges:generate).
+        pattern: 'scripts/generate-badges.js',
+        reason: 'called by metrics-badges.yml, which is workflow_run-only and so runs the default-branch copy',
+        source: '.github/workflows/metrics-badges.yml'
     }
 ];
 

@@ -1,33 +1,73 @@
 name: Metrics Badges
 
 # Refreshes the live README metric badges (.github/badges/{coverage,tests}.json)
-# once per release. Runs on v* tags, AFTER the auto-release has bumped + tagged
-# main, so there is no race with the release push. The commit carries [skip ci]
-# and is made with GITHUB_TOKEN (whose pushes don't trigger workflows), so it
-# cannot re-trigger CI/CD or the auto-release. (#131)
+# after every successful Auto Release run on main. The badge commit is pushed
+# with the project GitHub App token, so the ruleset bypass entry for the App
+# covers it (a GITHUB_TOKEN push would be rejected with GH013 once main has a
+# ruleset). GITHUB_TOKEN pushes start no workflows, but App-token pushes do
+# (auto-release.yml:29-32), so the [skip ci] marker alone is what keeps the badge
+# commit from starting CI/CD or the auto-release. (#131, #525)
+#
+# Two jobs, so no job that holds APP_PRIVATE_KEY runs npm (a job that references
+# secrets.APP_PRIVATE_KEY gets it at job start, so step order alone would not
+# protect it from npm code):
+#   generate  runs npm and the test suite on main. No secrets, no App token.
+#             Publishes the two badge files as job outputs.
+#   push      environment release-app. Runs only git and jq. Treats the outputs
+#             as untrusted data: validates the shape, re-serialises, stages the
+#             two files by name, mints the token only when something changed.
+#
+# Rules that keep it safe (pinned by src/__tests__/metricsBadgesWorkflow.test.js):
+#   - Both jobs check out main, never the triggering head_sha, and never use any
+#     run's artifacts. The files travel as job outputs, not artifacts.
+#   - Fork safety rests on head_repository.full_name == github.repository in the
+#     guard: a fork can add its own workflow named Auto Release on a branch named
+#     main, and that run can end success. There is deliberately no
+#     workflow_run.event term: every Auto Release run reports event
+#     workflow_run, so such a term would skip every run. Push-only is enforced
+#     one hop upstream by the Auto Release job if: (auto-release.yml:64-67).
+#   - No run: script in job push contains an expression. Values reach scripts
+#     only as shell variables set through step env:.
+#   - Two runs per patch release (the bump commit starts its own CI and Auto
+#     Release run, which skips at its recursion guard and still ends success).
+#     The second regenerates identical badges and push exits 0 with
+#     "Badges unchanged". The concurrency group serialises them.
+#
+# No workflow_dispatch: a manual refresh re-runs the whole workflow run, not only
+# the push job (which would re-push the old generated files).
 
 on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch: {}
+  workflow_run:
+    workflows: ['Auto Release']
+    types: [completed]
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: metrics-badges
   cancel-in-progress: false
 
 jobs:
-  badges:
+  generate:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      coverage: ${{ steps.read.outputs.coverage }}
+      tests: ${{ steps.read.outputs.tests }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -38,18 +78,111 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Runs the test suite with coverage on main's own code and writes
+      # .github/badges/coverage.json and tests.json (scripts/generate-badges.js).
       - name: Regenerate metric badges
         run: npm run badges:generate
 
-      - name: Commit badge updates (if changed)
+      # jq -c is only the transport form (one line, each file is under 4 KB);
+      # push restores the on-disk form.
+      - name: Publish badge files as job outputs
+        id: read
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          set -euo pipefail
+          echo "coverage=$(jq -c . .github/badges/coverage.json)" >> "$GITHUB_OUTPUT"
+          echo "tests=$(jq -c . .github/badges/tests.json)" >> "$GITHUB_OUTPUT"
+
+  push:
+    needs: generate
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Holds APP_PRIVATE_KEY (#510). Policy: branch main only; a workflow_run job
+    # runs on the default branch ref. No setup-node and no npm in this job.
+    environment: release-app
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # COVERAGE and TESTS are untrusted (npm ran in generate). They arrive
+      # through step env: only. A bad or empty value fails the job here, before
+      # the token step. The re-serialised form is written, never the raw input.
+      - name: Validate and write badge files
+        env:
+          COVERAGE: ${{ needs.generate.outputs.coverage }}
+          TESTS: ${{ needs.generate.outputs.tests }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/badges"
+          mkdir -p "$dir"
+          printf '%s' "$COVERAGE" > "$dir/coverage.json"
+          printf '%s' "$TESTS" > "$dir/tests.json"
+          for name in coverage tests; do
+            f="$dir/$name.json"
+            size=$(wc -c < "$f")
+            if [ "$size" -ge 4096 ]; then
+              echo "::error::$name badge output is $size bytes, limit is 4096"
+              exit 1
+            fi
+            jq -s -e '
+              length == 1 and
+              (.[0] | type == "object") and
+              (.[0] | keys == ["color","label","message","schemaVersion"]) and
+              (.[0].schemaVersion == 1) and
+              (.[0].color | type == "string") and
+              (.[0].label | type == "string") and
+              (.[0].message | type == "string")
+            ' "$f" > /dev/null
+            jq -s --indent 2 '.[0]' "$f" > ".github/badges/$name.json"
+          done
+
+      # Always writes changed=true or changed=false. HEAD_SHA (this step's env:)
+      # feeds the ancestry check, which guards a stale or rewritten main.
+      - name: Check for changes
+        id: gate
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
           if git diff --quiet -- .github/badges; then
-            echo "Badges unchanged — nothing to commit."
+            echo "Badges unchanged"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git add .github/badges
+          if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ] && ! git merge-base --is-ancestor "$HEAD_SHA" HEAD; then
+            echo "::notice::Run head $HEAD_SHA is not on main, skipping the badge push"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate GitHub App token
+        id: token
+        if: steps.gate.outputs.changed == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Commit and push badge updates
+        if: steps.gate.outputs.changed == 'true'
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/badges/coverage.json .github/badges/tests.json
           git commit -m "chore(badges): refresh coverage + test-count metrics [skip ci]"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          url="https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git pull --rebase "$url" main
+          git push "$url" HEAD:main
