@@ -14,6 +14,11 @@
 inheritance: false
 
 reviews:
+  # Local adaptation (not from the template): the summary stays out of the pull request
+  # description, which the author owns, and goes in the walkthrough comment instead.
+  high_level_summary: false
+  high_level_summary_in_walkthrough: true
+
   # Never a gate.
   fail_commit_status: false
   auto_approvals:

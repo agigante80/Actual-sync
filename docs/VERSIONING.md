@@ -117,13 +117,9 @@ The GitHub Actions workflow automatically handles versioning:
 Output: `1.4.1-dev+abcdef7`
 
 #### For Stable Releases (Tags)
-```bash
-# Create and push tag
-git tag v1.4.0
-git push origin v1.4.0
-```
-
-The workflow detects the tag and generates clean version: `1.4.0`
+Auto Release creates the `v1.4.0` tag (never tag by hand, see
+[Automated releases](#automated-releases)). The workflow detects the tag and
+generates clean version: `1.4.0`
 
 ### Docker Image Tagging
 
@@ -172,16 +168,14 @@ ghcr.io/agigante80/actual-sync:latest
    Open a pull request into `development`, merge it, then release `development` into
    `main` with the release pull request (see [Release Process](#release-process)).
 
-2. **Create release tag** (once the release pull request has merged to `main`):
-   ```bash
-   git tag v1.5.0
-   git push origin v1.5.0
-   ```
+2. **Do not tag by hand.** Once the release pull request has merged and CI is
+   green on `main`, the Auto Release workflow tags `v1.5.0` and creates the
+   GitHub Release (see [Automated releases](#automated-releases)). A hand tag
+   races it and loses the GitHub Release and SBOM.
 
 3. **GitHub Actions automatically**:
    - Builds Docker images with `1.5.0` tags
    - Publishes to Docker Hub and GHCR
-   - Creates GitHub Release with changelog
    - Marks images as stable (`:latest` tag)
 
 ### Automated Bumping (Optional)
@@ -275,7 +269,7 @@ draft with the `release` label, then mark it ready:
 
 ```bash
 gh pr create --draft --base main --head development --label release --title "Release vX.Y.Z" --body "..."
-gh pr ready
+gh pr ready development
 ```
 
 Why a draft first: GitHub cannot attach a label at the `opened` event (`gh pr create --label`
@@ -283,6 +277,10 @@ adds it a moment after), and the CodeRabbit app skips drafts. Marking the pull r
 the label is on is what keeps the release pull request out of the app's automatic review (one
 review per change; see [docs/CI_CD.md](CI_CD.md#coderabbit-config-check)). Never skip it with a
 title keyword: the title is written by the pull request author.
+
+Never invoke a CodeRabbit finishing touch or write command on a pull request that touches
+`.coderabbit.yaml` or whose `coderabbit-config` check fails: the app reads the file from the pull
+request head (see [docs/CI_CD.md](CI_CD.md#coderabbit-config-check)).
 
 ### Full Release Workflow
 
@@ -315,7 +313,7 @@ title keyword: the title is written by the pull request author.
    Merge the release branch into `development` by pull request, then:
    ```bash
    gh pr create --draft --base main --head development --label release --title "Release v1.5.0" --body "..."
-   gh pr ready
+   gh pr ready development
    ```
    The maintainer merges the release pull request.
 
@@ -350,7 +348,7 @@ git push origin fix/urgent-1.4.3
 
 # 2. Release it through the release pull request (draft + label, then ready)
 gh pr create --draft --base main --head development --label release --title "Release v1.4.3" --body "..."
-gh pr ready
+gh pr ready development
 
 # 3. Nothing else: Auto Release tags v1.4.3 and creates the release
 #    once CI on main is green.
@@ -532,7 +530,7 @@ spec:
 |--------|---------|
 | Get current version | `./scripts/get_version.sh` |
 | Update base version | `echo "1.5.0" > VERSION` |
-| Create release tag | `git tag v1.5.0 && git push origin v1.5.0` |
+| Create release tag | Do not tag by hand: Auto Release tags once CI on `main` is green |
 | Create RC tag | `git tag v1.5.0-rc.1 && git push origin v1.5.0-rc.1` |
 | List all tags | `git tag -l` |
 | Delete local tag | `git tag -d v1.5.0` |

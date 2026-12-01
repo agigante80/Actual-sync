@@ -48,6 +48,6 @@ describe('.coderabbit.yaml (#508)', () => {
 
     it('declares the release label the config relies on', () => {
         const labels = fs.readFileSync(path.join(root, '.github', 'labels.yml'), 'utf8');
-        expect(labels).toMatch(/- name: release\b/);
+        expect(labels).toMatch(/^- name: release$/m);
     });
 });

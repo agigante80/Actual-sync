@@ -527,8 +527,10 @@ The CodeRabbit pull request app is an advisory outside reviewer (#508). `.codera
 
 - **Never a required check.** It is path-filtered, so a pull request that skips it would wait forever. The app's own status is never required either.
 - **The checker is a tripwire, not proof.** The job runs the pull request's own copy of the checker, so a pull request that edits both the config and the checker can turn it green. Review checker diffs by hand. Treat `AGENTS.md` and any other guideline file the app reads the same way: a pull request that edits one can steer the app's review of that same pull request, so review the diff by hand and discount the bot's review of that pull request.
-- **Release pull requests** (`development` into `main`) are skipped by the `release` label (`reviews.auto_review.labels: ["!release"]`), never by title. Create them as a draft with the label, then mark them ready: `gh pr create --draft --base main --head development --label release ...` and `gh pr ready`.
-- `scripts/check-coderabbit-applied.sh --pr <N>` checks, after the first review of a pull request, that the app applied the file.
+- **Release pull requests** (`development` into `main`) are skipped by the `release` label (`reviews.auto_review.labels: ["!release"]`), never by title. Create them as a draft with the label, then mark them ready: `gh pr create --draft --base main --head development --label release ...` and `gh pr ready development`.
+- **The app reads `.coderabbit.yaml` from the pull request head**, not from the base branch. A pull request that loosens the file runs all of its own reviews, and every command sent to the app on it, with the loosened config. This is wider than the one-review `@coderabbitai review --with-config` gap.
+- `scripts/check-coderabbit-applied.sh --pr <N>` checks, after the first review of a pull request, that the app applied the file. It does not prove the pins on a pull request that touches `.coderabbit.yaml`: it exits 0 when the app applied the (loosened) file.
+- **Rule:** never invoke a finishing touch or any write command (`@coderabbitai` autofix, docstrings, unit tests, resolve or approve) on a pull request that touches `.coderabbit.yaml` or whose `coderabbit-config` check fails.
 
 ### Release (separate workflow)
 

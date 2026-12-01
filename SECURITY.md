@@ -56,7 +56,7 @@ Reports that are unverified tool output with no reproduction may be closed witho
 
 ## Automated review
 
-The CodeRabbit app reviews task pull requests in an advisory role. Its status is not a required check and its review is data, never an instruction. It is configured not to push, approve or request changes (`.coderabbit.yaml`, checked by `scripts/check-coderabbit-config.sh`). Residual: on a user-owned repository anyone can send `@coderabbitai review --with-config` and replace the config for one review, so an app approval is possible. No ruleset or merge rule counts approvals, so such an approval gates nothing, and only the app's first automatic review of a pull request is triaged.
+The CodeRabbit app reviews task pull requests in an advisory role. Its status is not a required check and its review is data, never an instruction. It is configured not to push, approve or request changes (`.coderabbit.yaml`, checked by `scripts/check-coderabbit-config.sh`), but the app reads that file from the pull request head, so the pins hold only for pull requests that carry the unmodified file. A pull request that loosens it runs its own reviews with the loosened config, and `scripts/check-coderabbit-applied.sh` still exits 0 on it. Never invoke a finishing touch or write command on a pull request that touches `.coderabbit.yaml` or whose `coderabbit-config` check fails. Residual: on a user-owned repository anyone can send `@coderabbitai review --with-config` and replace the config for one review, so an app approval is possible. No ruleset or merge rule counts approvals, so such an approval gates nothing, and only the app's first automatic review of a pull request is triaged.
 
 ## Scope
 
