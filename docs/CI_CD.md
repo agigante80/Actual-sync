@@ -538,7 +538,9 @@ this repository (`workflow_run.head_repository.full_name == github.repository`).
 The `branches: [main]` filter alone matches only the branch name, which a fork
 pull request can also carry. Runs are serialized by a `concurrency` group. It
 skips its own bump commit (message prefix `chore(release): bump version`) and any
-commit that already carries a `v*` tag, to avoid a release loop.
+commit that already carries a released `v*` tag, to avoid a release loop. A
+`v*` tag with no GitHub Release fails the run and prints the `gh release create`
+command that finishes it.
 
 **Steps**:
 1. Generate a GitHub App token (`APP_ID` / `APP_PRIVATE_KEY` secrets).

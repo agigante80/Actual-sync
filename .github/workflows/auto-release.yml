@@ -87,14 +87,24 @@ jobs:
 
       - name: Recursion guard — skip our own bump commit
         id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           MSG=$(git log -1 --pretty=%s)
           echo "Head commit: $MSG"
           # A CI re-run on an already released commit (V_main == V_tag) would
           # otherwise cut a patch release with no changes in it.
-          if [ -n "$(git tag --points-at HEAD --list 'v*')" ]; then
+          TAG=$(git tag --points-at HEAD --list 'v*' | head -1)
+          if [ -n "$TAG" ]; then
+            # A tag without a GitHub Release means an earlier run pushed the
+            # tag and then failed to create the release. Fail loudly so a
+            # re-run never ends green with no release (#509 review round 2).
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              echo "::error::$TAG is pushed but has no GitHub Release. Create it: gh release create $TAG --verify-tag --generate-notes"
+              exit 1
+            fi
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Head already carries a release tag; nothing to release."
+            echo "Head already carries release $TAG; nothing to release."
             exit 0
           fi
           if printf '%s' "$MSG" | grep -q '^chore(release): bump version'; then
