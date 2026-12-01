@@ -47,8 +47,18 @@ jobs:
   auto-release:
     name: Release (auto-patch or as-is)
     runs-on: ubuntu-latest
-    # Primary safeguard: never release unless the CI pipeline succeeded.
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # Never release unless the CI pipeline succeeded, AND that CI run came
+    # from this repository on a trusted event. The `branches: [main]` filter
+    # above matches only the run's head branch NAME: a fork pull request from a
+    # branch called `main` also produces a successful "CI/CD Pipeline" run with
+    # head_branch == main. Without these checks that run would release the
+    # fork's commit with the App token. Keep both checks.
+    # workflow_dispatch stays allowed: only users with write access can start it.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success'
+          && (github.event.workflow_run.event == 'push'
+              || github.event.workflow_run.event == 'workflow_dispatch')
+          && github.event.workflow_run.head_repository.full_name == github.repository }}
 
     steps:
       - name: Generate GitHub App token
@@ -64,7 +74,10 @@ jobs:
           # Check out the exact commit CI validated, not current HEAD.
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0          # full history + tags for the version checks
-          token: ${{ steps.token.outputs.token }}
+          # Do not store the App token in .git/config, where every later step
+          # (including `npm run version:bump`) could read it. Only the push
+          # steps below receive it, through their own env.
+          persist-credentials: false
 
       - name: Recursion guard — skip our own bump commit
         id: guard
@@ -120,7 +133,6 @@ jobs:
             NEW_VERSION=$(node -p "require('./package.json').version")
             git add VERSION package.json package-lock.json
             git commit -m "chore(release): bump version to $NEW_VERSION"
-            git push origin HEAD:main
             echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
             echo "mode=patch-bump" >> "$GITHUB_OUTPUT"
             exit 0
@@ -137,15 +149,25 @@ jobs:
           echo "::error::main is at $V_MAIN but the latest release is $V_TAG — refusing to publish a regression. Back-merge main into development (and resolve the version) before merging to main."
           exit 1
 
-      - name: Tag and push
-        if: steps.guard.outputs.skip != 'true'
+      - name: Push bump commit
+        if: steps.guard.outputs.skip != 'true' && steps.decide.outputs.mode == 'patch-bump'
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           set -euo pipefail
-          VERSION="${{ steps.decide.outputs.version }}"
+          git push "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
+
+      - name: Tag and push
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" -m "Release v$VERSION"
-          git push origin "v$VERSION"
+          git push "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "v$VERSION"
 
       - name: Create GitHub Release
         if: steps.guard.outputs.skip != 'true'
