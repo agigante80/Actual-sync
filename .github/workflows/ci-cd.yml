@@ -10,7 +10,6 @@ on:
   push:
     branches:
       - main
-      - develop
       - development
     tags:
       - 'v*'
@@ -22,7 +21,6 @@ on:
   pull_request:
     branches:
       - main
-      - develop
       - development
     paths-ignore:
       - '**/*.md'
@@ -444,6 +442,10 @@ jobs:
     name: Build & Publish Docker Images
     runs-on: ubuntu-latest
     needs: [version, docker-test]
+    # Holds DOCKERHUB_TOKEN (#510). The environment's deployment policy admits
+    # only main, development and v* tags, so a workflow on any other branch
+    # cannot read the token.
+    environment: release
     # Job-scoped on purpose (#252). The top-level token has no id-token or
     # attestations scope; only this job may mint a signing identity and write
     # attestations. `packages: write` is repeated because a job-level block
@@ -460,7 +462,7 @@ jobs:
       needs.version.result == 'success' &&
       needs.docker-test.result == 'success' &&
       github.event.inputs.skip_docker_publish != 'true' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/development' || startsWith(github.ref, 'refs/tags/'))
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development' || startsWith(github.ref, 'refs/tags/'))
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -486,7 +488,16 @@ jobs:
 
       - name: Generate Docker tags
         id: meta
+        # The dispatch input reaches the script only through env: (#510), so
+        # the shell never parses it as code. It is checked before any tag is
+        # built; the build and push steps come after this one.
+        env:
+          SUFFIX: ${{ github.event.inputs.docker_tag_suffix }}
         run: |
+          if [[ -n "$SUFFIX" ]] && ! [[ "$SUFFIX" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$ ]]; then
+            echo '::error::docker_tag_suffix must match ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$'
+            exit 1
+          fi
           DOCKER_VERSION="${{ needs.version.outputs.docker_version }}"
           DOCKER_HUB_IMAGE="${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}"
           GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}"
@@ -498,8 +509,6 @@ jobs:
           if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:main,${GHCR_IMAGE}:main"
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
-          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:develop,${GHCR_IMAGE}:develop"
           elif [[ "${{ github.ref }}" == "refs/heads/development" ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:development,${GHCR_IMAGE}:development"
           fi
@@ -510,8 +519,7 @@ jobs:
           fi
           
           # Add custom suffix if provided
-          if [[ -n "${{ github.event.inputs.docker_tag_suffix }}" ]]; then
-            SUFFIX="${{ github.event.inputs.docker_tag_suffix }}"
+          if [[ -n "$SUFFIX" ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:${DOCKER_VERSION}-${SUFFIX},${GHCR_IMAGE}:${DOCKER_VERSION}-${SUFFIX}"
           fi
           
@@ -699,6 +707,8 @@ jobs:
     name: Update Docker Hub Description
     runs-on: ubuntu-latest
     needs: [version, docker-publish]
+    # Holds DOCKERHUB_TOKEN (#510); see docker-publish.
+    environment: release
     if: |
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
       needs.docker-publish.result == 'success'

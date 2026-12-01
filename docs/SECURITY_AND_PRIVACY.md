@@ -353,6 +353,20 @@ why the third-party actions in the workflow are pinned to commit SHAs
 ([CI/CD](CI_CD.md#pinning-third-party-actions)). Treat the attestation as a
 control against a substituted or re-tagged image, not as a review of the code.
 
+### Release secrets (#510)
+
+`DOCKERHUB_TOKEN` lives in the `release` environment (branches `main` and
+`development`, tags `v*`) and `APP_PRIVATE_KEY` in `release-app` (branch `main`),
+not as repository secrets, so a workflow on an arbitrary pushed branch cannot read
+them. Why, the setup order and the Docker Hub token scope are in
+[CI/CD](CI_CD.md#release-secrets-and-environments). A Jest test pins that every job
+reading either secret declares its environment.
+
+**Residual risk, recorded on purpose:** environments do not cover the GHCR path. A
+workflow pushed to any branch can still publish and sign a GHCR image with
+`GITHUB_TOKEN`, so an attestation shows where an image was built, not that the build
+was authorised. This is outside #510 and tracked separately.
+
 ### Security Updates
 
 **Automated Tools**:
@@ -823,7 +837,7 @@ npm audit --audit-level=high
 | Event | Frequency | Purpose |
 |-------|-----------|---------|
 | **Push to main** | Every push | Production security validation |
-| **Push to develop** | Every push | Development build verification |
+| **Push to development** | Every push | Development build verification |
 | **Pull Requests** | Every PR | Pre-merge security check |
 | **Manual Trigger** | On-demand | Ad-hoc security validation |
 | **Scheduled** | (Optional) | Continuous monitoring |

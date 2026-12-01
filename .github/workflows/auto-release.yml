@@ -47,6 +47,10 @@ jobs:
   auto-release:
     name: Release (auto-patch or as-is)
     runs-on: ubuntu-latest
+    # Holds APP_PRIVATE_KEY (#510). Policy: branch main only. A workflow_run
+    # job runs on the default branch, so this adds little by itself; the if:
+    # guard below stays and is not replaced by it.
+    environment: release-app
     # Never release unless the CI pipeline succeeded, AND that CI run came
     # from this repository on a trusted event. The `branches: [main]` filter
     # above matches only the run's head branch NAME: a fork pull request from a

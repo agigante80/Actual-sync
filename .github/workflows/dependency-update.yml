@@ -59,6 +59,9 @@ jobs:
   release-train:
     name: Check, test and publish @actual-app/api update
     runs-on: ubuntu-latest
+    # Holds APP_PRIVATE_KEY (#510). Policy: branch main only (scheduled runs
+    # use the default branch).
+    environment: release-app
     # Generous, and it has to be: the job waits on the FULL CI pipeline twice —
     # once on the PR (gate, ≤45m) and again on main after the merge (chain
     # verification, ≤45m) — so 60 would kill a legitimately slow run mid-watch.
