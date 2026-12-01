@@ -45,7 +45,7 @@ reviews:
     base_branches:
       - "^development$"
     # The release pull request (development into main) is skipped by label, not by title:
-    # it is created as a draft with the label, then marked ready (gh pr ready).
+    # it is created as a draft with the label, then marked ready (gh pr ready development).
     # Never ignore_title_keywords: the author writes the title.
     labels:
       - "!release"

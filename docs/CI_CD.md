@@ -1605,14 +1605,9 @@ docker-publish:
 3. Docker publish must succeed
 4. Security scan must succeed
 
-**Create release manually**:
-```bash
-# On main branch
-git tag v1.0.0
-git push origin v1.0.0
-
-# Watch Actions tab for release job
-```
+**Do not tag by hand**: Auto Release tags and creates the release once CI on
+main is green (see [Automated releases](VERSIONING.md#automated-releases)).
+Watch the Actions tab for the Auto Release run.
 
 ---
 
@@ -1839,11 +1834,9 @@ Add to workflow:
 
 ### Version Control
 
-1. **Tag releases properly**:
-   ```bash
-   git tag -a v1.0.0 -m "Release version 1.0.0"
-   git push origin v1.0.0
-   ```
+1. **Do not tag by hand**: Auto Release tags once CI on main is green (see
+   [Automated releases](VERSIONING.md#automated-releases)). Read-only
+   commands such as `git tag -l` are fine.
 
 2. **Use semantic versioning**: `MAJOR.MINOR.PATCH`
    - MAJOR: Breaking changes

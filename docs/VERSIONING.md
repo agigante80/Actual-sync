@@ -18,7 +18,7 @@ MAJOR.MINOR.PATCH[-PRERELEASE][+METADATA]
 |----------------|---------------------|------------------|-------------------------------------------------|
 | Stable Release | `MAJOR.MINOR.PATCH` | `1.4.0`          | Clean semantic version from git tags            |
 | Dev Build      | `X.Y.Z-dev+HASH`    | `1.4.1-dev+abcdef7` | Pre-release + build metadata (all branches) |
-| RC Preview     | `X.Y.Z-rc.N`        | `1.5.0-rc.1`     | Release candidate (optional, manual tagging)    |
+| RC Preview     | `X.Y.Z-rc.N`        | `1.5.0-rc.1`     | Not supported by Auto Release (see Pre-Release Versions) |
 
 ### Version Components
 
@@ -354,22 +354,12 @@ gh pr ready development
 #    once CI on main is green.
 ```
 
-## Pre-Release Versions (Optional)
+## Pre-Release Versions
 
-For release candidates or beta testing:
-
-```bash
-# Create RC tag
-git tag v1.5.0-rc.1
-git push origin v1.5.0-rc.1
-```
-
-Docker images will be tagged as:
-```
-agigante80/actual-sync:1.5.0-rc.1
-```
-
-**Note**: Pre-releases are not tagged as `:latest`.
+RC tags are not supported by Auto Release. Its newest-tag lookup would pick a
+tag like `v1.5.0-rc.1` and refuse `1.5.0` as a regression. If one is ever
+created, delete it (`git push origin :refs/tags/v1.5.0-rc.1`) before the
+release PR merges. See [Automated releases](#automated-releases).
 
 ## Version Verification
 
@@ -463,7 +453,7 @@ This is handled automatically in `.github/workflows/ci-cd.yml`
 - **Keep VERSION file in sync** with tags
 - **Use semantic versioning** strictly (MAJOR.MINOR.PATCH)
 - **Tag releases** from `main` branch only
-- **Write descriptive tag messages** (`git tag -a v1.5.0 -m "..."`)
+- **Do not tag by hand**: Auto Release tags once CI on main is green (see [Automated releases](#automated-releases))
 - **Test before tagging** (ensure CI passes on main)
 - **Document breaking changes** in commit messages and releases
 
@@ -531,7 +521,6 @@ spec:
 | Get current version | `./scripts/get_version.sh` |
 | Update base version | `echo "1.5.0" > VERSION` |
 | Create release tag | Do not tag by hand: Auto Release tags once CI on `main` is green |
-| Create RC tag | `git tag v1.5.0-rc.1 && git push origin v1.5.0-rc.1` |
 | List all tags | `git tag -l` |
 | Delete local tag | `git tag -d v1.5.0` |
 | Delete remote tag | `git push origin :refs/tags/v1.5.0` |
