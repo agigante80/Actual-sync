@@ -36,9 +36,12 @@ function strings(node, out = []) {
     return out;
 }
 
-/** secrets.NAME, secrets .NAME, secrets['NAME'] and secrets["NAME"]. */
+/**
+ * secrets.NAME, secrets .NAME, secrets['NAME'] and secrets["NAME"].
+ * Case-insensitive: GitHub expressions ignore case (review round 2).
+ */
 const secretRef = (name) =>
-    new RegExp(`secrets\\s*(?:\\.\\s*${name}\\b|\\[\\s*['"]${name}['"]\\s*\\])`);
+    new RegExp(`secrets\\s*(?:\\.\\s*${name}\\b|\\[\\s*['"]${name}['"]\\s*\\])`, 'i');
 
 /** Every job that reads a pinned secret must name that secret's environment. */
 function checkEnvironments(text) {
@@ -47,7 +50,7 @@ function checkEnvironments(text) {
     for (const [id, job] of Object.entries(parse(text).jobs || {})) {
         const all = strings(job);
         // Passing every secret defeats the per-name check below.
-        if (job.secrets === 'inherit' || all.some(v => /toJSON\(\s*secrets\s*\)/.test(v))) {
+        if (job.secrets === 'inherit' || all.some(v => /toJSON\(\s*secrets\s*\)/i.test(v))) {
             problems.push(`${id}: passes all secrets; name each secret instead`);
         }
         for (const [secret, wanted] of Object.entries(SECRET_ENV)) {
@@ -123,6 +126,8 @@ describe('release secrets sit behind environments (#510)', () => {
         ['single-quote bracket', { run: "echo ${{ secrets['APP_PRIVATE_KEY'] }}" }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
         ['double-quote bracket', { run: 'echo ${{ secrets["APP_PRIVATE_KEY"] }}' }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
         ['toJSON', { run: 'echo ${{ toJSON(secrets) }}' }, 'j: passes all secrets; name each secret instead'],
+        ['lower-case dot', { run: 'echo ${{ secrets.app_private_key }}' }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
+        ['lower-case toJSON', { run: 'echo ${{ tojson(secrets) }}' }, 'j: passes all secrets; name each secret instead'],
     ])('flags the %s form', (_form, step, expected) => {
         expect(check(inMemory(step))).toEqual([expected]);
     });
