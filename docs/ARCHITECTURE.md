@@ -558,7 +558,8 @@ The pipeline uses `scripts/get_version.sh` to generate context-aware version str
 
 | Branch/Tag | Generated Version | Docker Tags |
 |------------|------------------|-------------|
-| `main` with tag `v1.0.0` | `1.0.0` | `latest`, `main`, `1.0.0` |
+| `main` push | `1.0.0` | `main` |
+| `v1.0.0` tag push | `1.0.0` | `latest`, `1.0.0` |
 | `main` without tag | `1.0.0-main-abc1234` | `main`, `1.0.0-main-abc1234` |
 | `develop` | `1.0.0-dev-abc1234` | `develop`, `1.0.0-dev-abc1234` |
 | `feature/auth` | `1.0.0-feature-auth-abc1234` | `1.0.0-feature-auth-abc1234` |
@@ -586,7 +587,7 @@ The pipeline uses `scripts/get_version.sh` to generate context-aware version str
 
 **Build Strategy**:
 - Multi-stage build (builder + production)
-- Build cache via GitHub Actions cache
+- Build cache via GitHub Actions cache for branch builds; tag builds are uncached on purpose (#524)
 - VERSION passed as build argument
 - OCI labels with version metadata
 
@@ -654,7 +655,7 @@ See **[docs/CI_CD.md](CI_CD.md)** for comprehensive documentation including:
 ### Deployment Verification
 
 The pipeline includes automated deployment testing:
-1. Pull published images from both registries
+1. Pull the image this run built, by digest, from both registries
 2. Test container startup
 3. Verify version environment variable
 4. Confirm health check endpoint

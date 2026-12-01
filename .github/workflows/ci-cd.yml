@@ -510,22 +510,24 @@ jobs:
           DOCKER_HUB_IMAGE="${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}"
           GHCR_IMAGE="ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}"
           
-          # Base tags (using Docker-safe version)
-          TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
-          
-          # Add branch-specific tags
+          # Tag set by ref (#524). Only a v* tag build publishes X.Y.Z and
+          # latest; that build is uncached. A main push publishes only main,
+          # so a cached build can never own the release tags.
+          TAGS=""
           if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:main,${GHCR_IMAGE}:main"
-            TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
+            TAGS="${DOCKER_HUB_IMAGE}:main,${GHCR_IMAGE}:main"
           elif [[ "${{ github.ref }}" == "refs/heads/development" ]]; then
+            TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:development,${GHCR_IMAGE}:development"
+          else
+            TAGS="${DOCKER_HUB_IMAGE}:${DOCKER_VERSION},${GHCR_IMAGE}:${DOCKER_VERSION}"
           fi
-          
-          # Add latest tag for version tag releases
-          if [[ "${{ needs.version.outputs.is_release }}" == "true" ]]; then
+
+          # latest only on a version tag release
+          if [[ "${{ github.ref }}" =~ ^refs/tags/v ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:latest,${GHCR_IMAGE}:latest"
           fi
-          
+
           # Add custom suffix if provided
           if [[ -n "$SUFFIX" ]]; then
             TAGS="${TAGS},${DOCKER_HUB_IMAGE}:${DOCKER_VERSION}-${SUFFIX},${GHCR_IMAGE}:${DOCKER_VERSION}-${SUFFIX}"
@@ -559,8 +561,13 @@ jobs:
           sbom: true
           build-args: |
             VERSION=${{ needs.version.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Tag builds use no shared cache (#524): a tag build falls back to
+          # the main cache, and a re-run of a release run would sign whatever
+          # it supplies. The non-empty value sits in the && operand because ''
+          # is falsy in expressions (the reversed form always yields the cache).
+          # refs/tags/ (not refs/tags/v) matches the job if: above.
+          cache-from: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha' || '' }}
+          cache-to: ${{ !startsWith(github.ref, 'refs/tags/') && 'type=gha,mode=max' || '' }}
           labels: |
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.created=${{ github.event.head_commit.timestamp }}
@@ -763,12 +770,12 @@ jobs:
       - name: Test Docker Hub image
         run: |
           echo "Pulling image from Docker Hub..."
-          docker pull ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }}
+          docker pull ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }}
           
           echo "Testing image..."
           docker run --rm \
             -e VERSION=${{ needs.version.outputs.version }} \
-            ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }} \
+            ${{ secrets.DOCKERHUB_USER }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }} \
             node --version
           
           echo "✅ Docker Hub image is working"
@@ -776,12 +783,12 @@ jobs:
       - name: Test GHCR image
         run: |
           echo "Pulling image from GHCR..."
-          docker pull ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }}
+          docker pull ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }}
           
           echo "Testing image..."
           docker run --rm \
             -e VERSION=${{ needs.version.outputs.version }} \
-            ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ needs.version.outputs.docker_version }} \
+            ghcr.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}@${{ needs.docker-publish.outputs.digest }} \
             node --version
           
           echo "✅ GHCR image is working"

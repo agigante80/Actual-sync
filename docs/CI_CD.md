@@ -364,7 +364,7 @@ throttle), all against fixture states under
 9. Attach the SBOM to the GitHub release (`v*` tags only)
 10. Update Docker Hub description (main branch only)
 
-**Duration**: ~10-15 minutes (multi-platform builds)
+**Duration**: ~10-15 minutes (multi-platform builds). `v*` tag builds are uncached and so slower than branch builds; the measured time of the first tag build after #524 is recorded in its pull request.
 
 **SBOM and provenance (#252)**: the publish build asks BuildKit for an SPDX
 SBOM and max-detail SLSA provenance, which it stores as attestation manifests
@@ -379,6 +379,14 @@ lookup error fails the step). The job carries its own `permissions` block (`cont
 for the release upload, `packages: write`, `id-token: write`, `attestations:
 write`); the top-level token has none of the signing scopes. The `docker-test`
 and `security-scan` builds are never pushed and stay unchanged.
+
+**Tag builds are uncached on purpose (#524)**: `cache-from` and `cache-to` of the
+publish build are empty on any `refs/tags/` ref, so a tag build neither reads nor
+writes the shared Actions cache. A tag build would otherwise fall back to the
+`main` cache, and a re-run of a release run would sign whatever that cache
+supplies. `main` and `development` builds still use the cache. Only a `v*` tag
+build publishes `X.Y.Z` and `latest`, so every attestation for those two tags
+comes from an uncached build.
 
 What it proves: that this digest was produced by this workflow, at this commit,
 in this repository. What it does not prove: that the commit was reviewed, that
@@ -399,9 +407,13 @@ Verification steps for users are in
 
 | Branch/Tag | Docker Hub Tags | GHCR Tags |
 |------------|----------------|-----------|
-| `main` with tag | `latest`, `1.0.0`, `main` | `latest`, `1.0.0`, `main` |
-| `main` without tag | `1.0.0-main-abc1234`, `main` | `1.0.0-main-abc1234`, `main` |
+| `main` push | `main` | `main` |
+| `v*` tag push | `latest`, `1.0.0` | `latest`, `1.0.0` |
 | `development` | `1.0.0-dev-abc1234`, `development` | `1.0.0-dev-abc1234`, `development` |
+
+Between a merge to `main` and its tag build (minutes, `auto-release.yml` tags
+right after the merge), `latest` keeps pointing at the previous release and
+`X.Y.Z` does not exist yet; `main` stays pullable as the `main` tag.
 
 **Published Registries**:
 - **Docker Hub**: `<username>/actual-sync:<tag>`
@@ -761,15 +773,16 @@ outlive the App token's 60-minute lifetime.
 **Dependencies**: `version`, `docker-publish`
 
 **Steps**:
-1. Pull image from Docker Hub
+1. Pull image from Docker Hub by digest (`needs.docker-publish.outputs.digest`)
 2. Test Docker Hub image
-3. Pull image from GHCR
+3. Pull image from GHCR by digest
 4. Test GHCR image
 5. Verify version environment variable
 
 **Duration**: ~1-2 minutes
 
 **What It Tests**:
+- The image this run built (pulled by digest, not by a version tag, because a `main` push publishes no `X.Y.Z` tag)
 - Images are publicly accessible
 - Images can be pulled without errors
 - Containers start successfully
@@ -1084,7 +1097,8 @@ echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
 
 | Branch | Tags Generated | Purpose |
 |--------|---------------|---------|
-| `main` | `latest`, `main`, `<version>` | Production releases |
+| `main` | `main` | Latest merge to the production branch |
+| `v*` tag | `latest`, `<version>` | Production releases (uncached build) |
 | `development` | `development`, `<version>-dev-<hash>` | Development builds |
 | `feature/*` | `<version>-feature-<name>-<hash>` | Feature testing |
 
@@ -1094,8 +1108,7 @@ Format: `<base>-<context>-<commit>`
 
 **Examples**:
 ```
-1.0.0                     # Tagged release on main
-1.0.0-main-abc1234        # Untagged commit on main
+1.0.0                     # Tagged release (v1.0.0 tag build)
 1.0.0-dev-def5678         # Develop branch
 1.0.0-feature-auth-ghi901 # Feature branch
 ```
@@ -1351,6 +1364,22 @@ A workflow pushed to any branch can still publish and sign a GHCR image with
 that the build was authorised; see
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
 
+Build cache (#524): for releases tagged after #524 reaches `main` (first
+covered version: to be filled in at release), the `X.Y.Z` and `latest`
+attestations come from uncached `v*` tag builds, and `main` builds publish only
+the `main` tag. `main` and `development` builds still use the shared cache.
+Tags `v1.25.3` and earlier keep the old workflow, because a manual dispatch or
+a re-run executes the workflow file at the commit of the ref it runs on. A
+dispatch on one of those tags, or a re-run of one of their push runs, can still
+publish and sign cached `X.Y.Z` and `latest` tags; the re-run window of the
+`v1.25.3` push run lasts until about 2026-12-31. Re-runs of pre-change `main`
+push runs (for example the `v1.25.3` merge run) behave the same way until
+about 2026-12-31: they can read the cache and move `latest` to a signer on
+`refs/heads/main`. A source-ref pin on the tag ref rejects that build, so it
+fails closed, but "`latest` always has a tag-ref signer" does not hold until
+that window ends. Only a check on the trigger of the signing run (push, not
+dispatch) excludes the dispatch route; that belongs to #520.
+
 ## Troubleshooting
 
 ### Common Issues
@@ -1556,6 +1585,9 @@ docker-publish:
     cache-from: type=gha
     cache-to: type=gha,mode=max  # Already enabled
 ```
+
+Enabled for branch builds (`main`, `development`). Tag builds are uncached on
+purpose (#524): both inputs are empty on a `refs/tags/` ref.
 
 ---
 
@@ -1778,6 +1810,8 @@ The workflow uses multiple caching layers:
    cache-from: type=gha
    cache-to: type=gha,mode=max
    ```
+   Branch builds only. Tag builds are uncached on purpose (#524), so a release
+   build never reuses cache entries written by another run.
 
 **Benefits**:
 - Faster dependency installation (~30s → ~5s)

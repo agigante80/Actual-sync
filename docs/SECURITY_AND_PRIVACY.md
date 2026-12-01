@@ -353,6 +353,18 @@ why the third-party actions in the workflow are pinned to commit SHAs
 ([CI/CD](CI_CD.md#pinning-third-party-actions)). Treat the attestation as a
 control against a substituted or re-tagged image, not as a review of the code.
 
+**Build cache (#524):** for releases tagged after #524 reaches `main` (first
+covered version: to be filled in at release), the `X.Y.Z` and `latest`
+attestations come from uncached `v*` tag builds, and `main` builds publish only
+the `main` tag. `main` and `development` builds still use the shared cache.
+Tags `v1.25.3` and earlier keep the old workflow (a dispatch or re-run uses the
+workflow at the tag's commit), so a dispatch or re-run of them can still
+publish and sign cached `X.Y.Z` and `latest`; the re-run window of the `v1.25.3`
+push run lasts until about 2026-12-31. Re-runs of pre-change `main` push runs
+can likewise move `latest` to a `refs/heads/main` signer until about
+2026-12-31; a tag source-ref pin rejects that build. Only a check on the
+trigger of the signing run excludes the dispatch route (#520).
+
 ### Release secrets (#510)
 
 `DOCKERHUB_TOKEN` lives in the `release` environment (branches `main` and
