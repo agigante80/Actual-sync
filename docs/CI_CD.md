@@ -733,8 +733,8 @@ auto-patch fire.
 
 **Why `development` is synced first, not back-merged after:** `auto-release.yml`
 pushes a bump commit to `main` and `metrics-badges.yml` pushes a badge commit
-after every `v*` tag, so `main` permanently drifts ahead of `development` once a
-release completes. Syncing at the *start* of the next daily run is race-free —
+after every successful Auto Release run on `main` (with the App token), so
+`main` permanently drifts ahead of `development` once a release completes. Syncing at the *start* of the next daily run is race-free —
 the previous release has long settled. A back-merge at the *end* would race those
 two pushes and miss exactly the commits that cause the drift.
 
@@ -1298,7 +1298,7 @@ by a workflow on any branch that is pushed.
 | Environment | Deployment policy | Secret | Jobs |
 |-------------|-------------------|--------|------|
 | `release` | branch `main`, branch `development`, tag `v*` | `DOCKERHUB_TOKEN` | `docker-publish`, `docker-hub-description` (`ci-cd.yml`) |
-| `release-app` | branch `main` | `APP_PRIVATE_KEY` | `auto-release`, `release-train`, `retarget` |
+| `release-app` | branch `main` | `APP_PRIVATE_KEY` | `auto-release`, `release-train`, `retarget`, `push` (`metrics-badges.yml`) |
 
 `APP_ID` and `DOCKERHUB_USER` are identifiers and stay repository-wide. Neither
 environment has required reviewers, a wait timer or prevent-self-review: the jobs run
@@ -1307,6 +1307,23 @@ and the rulesets. `src/__tests__/workflowEnvironments.test.js` fails when a job 
 reads either secret lacks its environment, or when an environment job's `run:` script
 interpolates `${{ inputs.* }}`, `${{ github.event.* }}` or `${{ github.head_ref }}`.
 The repository gains a Deployments section, one entry per run of these jobs.
+
+**Metrics badges (#525).** `metrics-badges.yml` runs from a `workflow_run` of `Auto Release`
+on `main` only, in two jobs. `generate` runs npm and the test suite with no secrets and
+publishes the two badge files as job outputs. `push` (environment `release-app`) runs only
+`git` and `jq`, validates the outputs as untrusted data (an exact raw-string pattern per
+file, matched with bash `[[ =~ ]]` before `jq` parses anything, then a `jq` shape check),
+and pushes the `[skip ci]` badge
+commit with the App token, so the ruleset bypass entry for the App covers it.
+`src/__tests__/metricsBadgesWorkflow.test.js` pins that `push` has no npm, no artifacts,
+no `${{` in any `run:` script, fully qualified `refs/heads/main` in its checkout and push
+commands (a bare `main` can resolve to a tag), job-level `contents: read` on both jobs, and only `actions/checkout` and
+`actions/create-github-app-token` steps. Rollback: restore `GITHUB_TOKEN`,
+`contents: write`, the `v*` tag trigger and `workflow_dispatch` in the workflow; revert the
+`workflowEnvironments.test.js`, `defaultBranchDrift.test.js` and `defaultBranchDrift.js`
+edits; delete `metricsBadgesWorkflow.test.js`; and remove `push` (`metrics-badges.yml`)
+from the `release-app` row above. If the App's ruleset bypass entry is wrong, badge pushes
+fail with `GH013` and the badges go stale, which breaks nothing else.
 
 `auto-release.yml` reacts to successful CI runs triggered by `push` only; it has no
 `workflow_dispatch` on purpose (#509). The `if:` guard stays, and the environment sits
