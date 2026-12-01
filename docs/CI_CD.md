@@ -13,6 +13,7 @@ This document describes the comprehensive Continuous Integration and Continuous 
 - [Manual Triggers](#manual-triggers)
 - [Docker Publishing](#docker-publishing)
 - [Security Scanning](#security-scanning)
+- [Release secrets and environments](#release-secrets-and-environments)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -70,7 +71,7 @@ The CI/CD pipeline consists of 11 interconnected jobs that run in a specific ord
 The pipeline runs automatically on:
 
 - **Push to main branch**: Full pipeline + Docker publish; on success triggers the separate Auto Release workflow (patch-bump + GitHub Release)
-- **Push to develop branch**: Full pipeline with development tags
+- **Push to development branch**: Full pipeline with development tags
 - **Pull requests**: Testing and validation only (no publishing)
 - **Git tags (v*)**: Full pipeline with Docker publish for the version tag (the release itself is created by the Auto Release workflow, which also pushes the tag)
 - **Manual dispatch**: Configurable workflow with custom options
@@ -97,7 +98,7 @@ The pipeline uses a dynamic versioning system via `scripts/get_version.sh` that 
 |------------|------------------|-------------|
 | `main` with tag `v1.2.3` | `1.2.3` | Production release |
 | `main` without tag | `1.0.0-main-abc1234` | Main branch build |
-| `develop` | `1.0.0-dev-abc1234` | Development build |
+| `development` | `1.0.0-dev-abc1234` | Development build |
 | `feature/auth` | `1.0.0-feature-auth-abc1234` | Feature branch |
 | `bugfix/api-error` | `1.0.0-bugfix-api-error-abc1234` | Bug fix branch |
 
@@ -345,7 +346,7 @@ throttle), all against fixture states under
 
 **Purpose**: Build and publish Docker images to registries
 
-**Runs on**: Push to `main` or `develop` branches, or tags
+**Runs on**: Push to `main` or `development` branches, or tags (runs in environment `release`, see [Release secrets and environments](#release-secrets-and-environments))
 
 **Dependencies**: `version`, `docker-test`
 
@@ -400,7 +401,7 @@ Verification steps for users are in
 |------------|----------------|-----------|
 | `main` with tag | `latest`, `1.0.0`, `main` | `latest`, `1.0.0`, `main` |
 | `main` without tag | `1.0.0-main-abc1234`, `main` | `1.0.0-main-abc1234`, `main` |
-| `develop` | `1.0.0-dev-abc1234`, `develop` | `1.0.0-dev-abc1234`, `develop` |
+| `development` | `1.0.0-dev-abc1234`, `development` | `1.0.0-dev-abc1234`, `development` |
 
 **Published Registries**:
 - **Docker Hub**: `<username>/actual-sync:<tag>`
@@ -791,20 +792,19 @@ outlive the App token's 60-minute lifetime.
 2. **Docker Hub Account**: Create at https://hub.docker.com
 3. **Node.js Project**: With `package.json` and tests
 
-### Required Repository Secrets
+### Required Secrets
 
-Configure these secrets in GitHub repository settings:
+`GITHUB_TOKEN` is provided automatically. The rest are split by who may read them (#510):
 
-1. Navigate to: `Settings` → `Secrets and variables` → `Actions` → `New repository secret`
+| Name | Where it lives | Kind | Description |
+|------|----------------|------|-------------|
+| `DOCKERHUB_USER` | Repository secret | Identifier | Docker Hub username; also builds the image name |
+| `APP_ID` | Repository secret | Identifier | ID of the project GitHub App |
+| `DOCKERHUB_TOKEN` | Environment `release` | Credential | Docker Hub personal access token |
+| `APP_PRIVATE_KEY` | Environment `release-app` | Credential | Private key of the project GitHub App |
 
-2. Add the following secrets:
-
-| Secret Name | Description | Where to Get It |
-|-------------|-------------|-----------------|
-| `DOCKER_USERNAME` | Docker Hub username | Your Docker Hub account |
-| `DOCKER_TOKEN` | Docker Hub access token | Docker Hub → Account Settings → Security → New Access Token |
-
-**Note**: `GITHUB_TOKEN` is automatically provided by GitHub Actions.
+Do not add the two credentials as repository secrets: a workflow on any pushed
+branch could read them. See [Release secrets and environments](#release-secrets-and-environments).
 
 ### Docker Hub Access Token Creation
 
@@ -816,7 +816,7 @@ Configure these secrets in GitHub repository settings:
 6. Permissions: **Read, Write, Delete**
 7. Click **Generate**
 8. Copy the token (you won't see it again!)
-9. Add it to GitHub secrets as `DOCKER_TOKEN`
+9. Add it as `DOCKERHUB_TOKEN` in environment `release` (Settings, Environments, release), not as a repository secret
 
 ### GitHub Container Registry Setup
 
@@ -841,9 +841,8 @@ GHCR is automatically configured and uses `GITHUB_TOKEN`. No additional setup re
    ```
 
 3. **Add Docker Hub secrets to GitHub**:
-   - Settings → Secrets → Actions → New repository secret
-   - Add `DOCKER_USERNAME`
-   - Add `DOCKER_TOKEN`
+   - Settings → Secrets → Actions → New repository secret: add `DOCKERHUB_USER`
+   - Settings → Environments → `release` → Add environment secret: add `DOCKERHUB_TOKEN`
 
 4. **Test workflow locally** (optional):
    ```bash
@@ -853,14 +852,14 @@ GHCR is automatically configured and uses `GITHUB_TOKEN`. No additional setup re
    curl https://raw.githubusercontent.com/nektos/act/master/install.sh | sudo bash  # Linux
    
    # Run workflow locally
-   act push --secret DOCKER_USERNAME=<your-username> --secret DOCKER_TOKEN=<your-token>
+   act push --secret DOCKERHUB_USER=<your-username> --secret DOCKERHUB_TOKEN=<your-token>
    ```
 
 5. **Push to trigger pipeline**:
    ```bash
    git add .
    git commit -m "Add CI/CD pipeline"
-   git push origin develop
+   git push origin development
    ```
 
 6. **Monitor workflow**:
@@ -979,7 +978,7 @@ ghcr.io/<owner>/actual-sync:1.0.0-dev-abc1234-hotfix-123
 
 **Configuration**:
 ```yaml
-Branch: develop
+Branch: development
 skip_tests: false
 skip_docker_publish: true
 docker_tag_suffix: (empty)
@@ -1035,14 +1034,14 @@ The pipeline publishes to two registries simultaneously:
 
 **Image Names**:
 ```
-<DOCKER_USERNAME>/actual-sync:<tag>
+<DOCKERHUB_USER>/actual-sync:<tag>
 ```
 
 **Examples**:
 ```bash
 docker pull myusername/actual-sync:latest
 docker pull myusername/actual-sync:1.0.0
-docker pull myusername/actual-sync:develop
+docker pull myusername/actual-sync:development
 ```
 
 **Visibility**: Public (configurable in Docker Hub)
@@ -1086,7 +1085,7 @@ echo $GITHUB_TOKEN | docker login ghcr.io -u USERNAME --password-stdin
 | Branch | Tags Generated | Purpose |
 |--------|---------------|---------|
 | `main` | `latest`, `main`, `<version>` | Production releases |
-| `develop` | `develop`, `<version>-dev-<hash>` | Development builds |
+| `development` | `development`, `<version>-dev-<hash>` | Development builds |
 | `feature/*` | `<version>-feature-<name>-<hash>` | Feature testing |
 
 #### Version Tags
@@ -1215,7 +1214,7 @@ Results are uploaded to GitHub Security in [SARIF format](https://docs.oasis-ope
 
 ### Scan Frequency
 
-- **Every push**: Main and develop branches
+- **Every push**: Main and development branches
 - **Every PR**: Pull request builds
 - **Manual runs**: Workflow dispatch
 - **Scheduled**: Can add cron schedule (optional)
@@ -1276,6 +1275,82 @@ Modify workflow to customize scanning:
 
 ---
 
+## Release secrets and environments
+
+The two credentials are held by deployment environments, not by the repository (#510).
+A workflow file is read from the pushed ref, so a repository-wide secret is readable
+by a workflow on any branch that is pushed.
+
+| Environment | Deployment policy | Secret | Jobs |
+|-------------|-------------------|--------|------|
+| `release` | branch `main`, branch `development`, tag `v*` | `DOCKERHUB_TOKEN` | `docker-publish`, `docker-hub-description` (`ci-cd.yml`) |
+| `release-app` | branch `main` | `APP_PRIVATE_KEY` | `auto-release`, `release-train`, `retarget` |
+
+`APP_ID` and `DOCKERHUB_USER` are identifiers and stay repository-wide. Neither
+environment has required reviewers, a wait timer or prevent-self-review: the jobs run
+unattended and there is one maintainer, so the controls are the deployment policies
+and the rulesets. `src/__tests__/workflowEnvironments.test.js` fails when a job that
+reads either secret lacks its environment, or when an environment job's `run:` script
+interpolates `${{ inputs.* }}`, `${{ github.event.* }}` or `${{ github.head_ref }}`.
+The repository gains a Deployments section, one entry per run of these jobs.
+
+`auto-release.yml` reacts to successful CI runs triggered by `push` only; it has no
+`workflow_dispatch` on purpose (#509). The `if:` guard stays, and the environment sits
+on top of it.
+
+`docker_tag_suffix` (the manual CI dispatch input) reaches the "Generate Docker tags"
+step only through `env:` and must match `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$` (empty is
+allowed); otherwise the step fails before any image is built or pushed.
+
+The Docker Hub token is a personal access token with "Read, Write, Delete" (needed by
+`peter-evans/dockerhub-description`). Docker Hub cannot limit a personal token to one
+repository, so it is account-wide; the environment policy and the rulesets limit who
+can use it. If the namespace becomes a Team or Business organization, use an
+organization access token limited to `actual-sync` instead and record it here.
+
+### Maintainer setup order (#510)
+
+Each step only after the one before:
+
+0. Confirm on Docker Hub that the account is a personal namespace, and create the new
+   PAT ("Read, Write, Delete").
+1. Before moving any secret, confirm an active ruleset on `main` and `development`
+   (`gh api repos/{owner}/{repo}/rulesets` lists it) that a non-bypass actor cannot
+   complete a merge through: "restrict updates" with the repository admin role and
+   the release App as bypass actors (the maintainer merges through the admin bypass),
+   or a required code-owner approval on `.github/**`. Environments are only as strong
+   as the protection of `main` and `development`; without it they do not hold.
+   Then confirm the project GitHub App appears in the ruleset bypass picker (Settings,
+   Rules, Rulesets, bypass list). If it does not, release tags must be pushed by hand
+   as repository admin. Then create both environments with their policies and no
+   required reviewers, and the `v*` tag ruleset (restrict creation, update and
+   deletion; block force pushes; bypass: repository admin role and the project App).
+   Check the policy took: `gh api repos/{owner}/{repo}/environments/release/deployment-branch-policies --jq '.branch_policies[]|{name,type}'`
+   must show type `tag` for `v*` (and `branch` for `main` and `development`).
+2. Add `DOCKERHUB_TOKEN` to `release` and `APP_PRIVATE_KEY` to `release-app` (new
+   values; GitHub never returns a secret).
+3. Merge the workflow change to `development`; confirm that run is green.
+4. Release, so `main` carries the change (scheduled and `workflow_run` workflows are
+   read from `main`).
+5. Delete the repository-wide `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY`; confirm the next
+   `development` run, release tag run, `dependency-update` run and `retarget-dependabot`
+   run are green.
+6. Only then revoke the old Docker Hub token and delete the old App private key.
+
+Merging before the environments exist breaks nothing: GitHub auto-creates a
+referenced environment with no rules, and the jobs keep reading the repository-wide
+secrets. Step 1 must then EDIT those auto-created environments to set their
+deployment policies before any secret goes in. Deleting the repository copies before
+step 4 breaks the scheduled workflows.
+
+### Residual risk
+
+A workflow pushed to any branch can still publish and sign a GHCR image with
+`GITHUB_TOKEN`; environments do not cover it. It is outside #510; tracked in
+[#520](https://github.com/agigante80/Actual-sync/issues/520). Until then, `gh attestation verify` proves where an image was built, not
+that the build was authorised; see
+[SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
+
 ## Troubleshooting
 
 ### Common Issues
@@ -1314,14 +1389,15 @@ git push origin main
 
 **Solutions**:
 1. Verify secrets exist:
-   - Go to: Settings → Secrets → Actions
-   - Check: `DOCKER_USERNAME` and `DOCKER_TOKEN` are present
+   - Go to: Settings → Secrets → Actions, and check `DOCKERHUB_USER` is present
+   - Go to: Settings → Environments → `release`, and check `DOCKERHUB_TOKEN` is present
+   - A run on any other branch is refused by the environment's deployment policy, by design
 
 2. Regenerate Docker Hub token:
    - Docker Hub → Account Settings → Security
    - Delete old token
    - Create new token
-   - Update `DOCKER_TOKEN` secret in GitHub
+   - Update the `DOCKERHUB_TOKEN` secret in environment `release`
 
 3. Check token permissions:
    - Token must have: Read, Write, Delete

@@ -53,6 +53,9 @@ concurrency:
 jobs:
   retarget:
     runs-on: ubuntu-latest
+    # Holds APP_PRIVATE_KEY (#510). Policy: branch main only (scheduled runs
+    # use the default branch).
+    environment: release-app
     steps:
       # Needed since #217 moved the re-test decision into
       # scripts/retargetRetest.js — without this the job would call a file that
