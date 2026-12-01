@@ -92,11 +92,12 @@ describe('release secrets sit behind environments (#510)', () => {
             expect(r.problems).toEqual([]);
             matched.push(...r.matched);
         }
-        // Selector sanity: the five jobs (six references) the ticket names.
+        // Selector sanity: the six jobs (seven references) the ticket names.
         expect(matched.sort()).toEqual([
             'auto-release:APP_PRIVATE_KEY',
             'docker-hub-description:DOCKERHUB_TOKEN',
             'docker-publish:DOCKERHUB_TOKEN',
+            'push:APP_PRIVATE_KEY',
             'release-train:APP_PRIVATE_KEY',
             'retarget:APP_PRIVATE_KEY',
         ]);
@@ -158,7 +159,13 @@ describe('docker_tag_suffix check (#510)', () => {
     const m = step.run.match(/\[\[ "\$SUFFIX" =~ (\S+) \]\]/);
 
     it('reaches the script only through env:', () => {
-        expect(step.env).toEqual({ SUFFIX: '${{ github.event.inputs.docker_tag_suffix }}' });
+        // Exactly these two, deliberately (#524): REF_NAME carries the tag name
+        // for the latest-only-on-highest-tag check. Both reach the script as
+        // env, never as interpolated text. Add a third only with the same care.
+        expect(step.env).toEqual({
+            SUFFIX: '${{ github.event.inputs.docker_tag_suffix }}',
+            REF_NAME: '${{ github.ref_name }}',
+        });
     });
 
     it('is validated before any tag is built', () => {

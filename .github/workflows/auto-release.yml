@@ -22,7 +22,8 @@ name: Auto Release
 # commit to main, which re-triggers CI and would re-trigger this workflow with
 # V_main == V_tag again (an infinite bump loop). The guard skips when the
 # validated head commit is that bump commit, so the loop terminates after one
-# extra CI run (which usefully builds the version-tagged Docker image).
+# extra CI run (which publishes only the `main` Docker tag; the
+# version-tagged image comes from the v* tag build).
 # IMPORTANT: a MANUAL bump must NOT use the `chore(release): bump version`
 # prefix (use e.g. `chore: bump version to X`), or the guard would skip it.
 #

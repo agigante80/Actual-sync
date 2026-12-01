@@ -18,7 +18,7 @@ MAJOR.MINOR.PATCH[-PRERELEASE][+METADATA]
 |----------------|---------------------|------------------|-------------------------------------------------|
 | Stable Release | `MAJOR.MINOR.PATCH` | `1.4.0`          | Clean semantic version from git tags            |
 | Dev Build      | `X.Y.Z-dev+HASH`    | `1.4.1-dev+abcdef7` | Pre-release + build metadata (all branches) |
-| RC Preview     | `X.Y.Z-rc.N`        | `1.5.0-rc.1`     | Release candidate (optional, manual tagging)    |
+| RC Preview     | `X.Y.Z-rc.N`        | `1.5.0-rc.1`     | Not supported by Auto Release (see Pre-Release Versions) |
 
 ### Version Components
 
@@ -117,13 +117,9 @@ The GitHub Actions workflow automatically handles versioning:
 Output: `1.4.1-dev+abcdef7`
 
 #### For Stable Releases (Tags)
-```bash
-# Create and push tag
-git tag v1.4.0
-git push origin v1.4.0
-```
-
-The workflow detects the tag and generates clean version: `1.4.0`
+Auto Release creates the `v1.4.0` tag (never tag by hand, see
+[Automated releases](#automated-releases)). The workflow detects the tag and
+generates clean version: `1.4.0`
 
 ### Docker Image Tagging
 
@@ -151,7 +147,7 @@ org.opencontainers.image.version=1.4.1-dev+abcdef7
 agigante80/actual-sync:1.4.0
 agigante80/actual-sync:1.4
 agigante80/actual-sync:1
-agigante80/actual-sync:latest
+agigante80/actual-sync:latest   # published by the v* tag build, only for the highest stable tag
 ghcr.io/agigante80/actual-sync:1.4.0
 ghcr.io/agigante80/actual-sync:latest
 ```
@@ -160,25 +156,27 @@ ghcr.io/agigante80/actual-sync:latest
 
 ### Manual Bumping (Recommended)
 
-1. **Update VERSION file** (on `main` branch):
+1. **Update VERSION file** (on `development`, through a pull request, never a push to `main`):
    ```bash
+   git checkout development
+   git checkout -b chore/release-1.5.0
    echo "1.5.0" > VERSION
    git add VERSION
    git commit -m "chore: bump version to 1.5.0"
-   git push origin main
+   git push origin chore/release-1.5.0
    ```
+   Open a pull request into `development`, merge it, then release `development` into
+   `main` with the release pull request (see [Release Process](#release-process)).
 
-2. **Create release tag**:
-   ```bash
-   git tag v1.5.0
-   git push origin v1.5.0
-   ```
+2. **Do not tag by hand.** Once the release pull request has merged and CI is
+   green on `main`, the Auto Release workflow tags `v1.5.0` and creates the
+   GitHub Release (see [Automated releases](#automated-releases)). A hand tag
+   races it and loses the GitHub Release and SBOM.
 
 3. **GitHub Actions automatically**:
    - Builds Docker images with `1.5.0` tags
    - Publishes to Docker Hub and GHCR
-   - Creates GitHub Release with changelog
-   - Marks images as stable (`:latest` tag)
+   - Marks images as stable (`:latest` tag, set by the `v*` tag build only, and only for the highest stable tag)
 
 ### Automated Bumping (Optional)
 
@@ -264,6 +262,26 @@ Bug fixes and minor improvements:
 
 ## Release Process
 
+### Release pull request
+
+`main` receives changes only through a release pull request from `development`. Create it as a
+draft with the `release` label, then mark it ready:
+
+```bash
+gh pr create --draft --base main --head development --label release --title "Release vX.Y.Z" --body "..."
+gh pr ready development
+```
+
+Why a draft first: GitHub cannot attach a label at the `opened` event (`gh pr create --label`
+adds it a moment after), and the CodeRabbit app skips drafts. Marking the pull request ready after
+the label is on is what keeps the release pull request out of the app's automatic review (one
+review per change; see [docs/CI_CD.md](CI_CD.md#coderabbit-config-check)). Never skip it with a
+title keyword: the title is written by the pull request author.
+
+Never invoke a CodeRabbit finishing touch or write command on a pull request that touches
+`.coderabbit.yaml` or whose `coderabbit-config` check fails: the app reads the file from the pull
+request head (see [docs/CI_CD.md](CI_CD.md#coderabbit-config-check)).
+
 ### Full Release Workflow
 
 1. **Prepare release branch** (optional for complex releases):
@@ -291,12 +309,13 @@ Bug fixes and minor improvements:
    - Issue with B when C
    ```
 
-4. **Merge to main**:
+4. **Merge to main** through the release pull request, never by pushing to `main`.
+   Merge the release branch into `development` by pull request, then:
    ```bash
-   git checkout main
-   git merge --no-ff release/1.5.0
-   git push origin main
+   gh pr create --draft --base main --head development --label release --title "Release v1.5.0" --body "..."
+   gh pr ready development
    ```
+   The maintainer merges the release pull request.
 
 5. **Do not tag by hand.** Once CI is green on `main`, the Auto Release
    workflow tags `v1.5.0` and creates the GitHub Release itself (see
@@ -318,32 +337,29 @@ Bug fixes and minor improvements:
 For urgent fixes:
 
 ```bash
-# 1. Update VERSION
+# 1. Update VERSION on a branch from development
+git checkout development
+git checkout -b fix/urgent-1.4.3
 echo "1.4.3" > VERSION
 git add VERSION
 git commit -m "chore: bump to 1.4.3"
-git push origin main
+git push origin fix/urgent-1.4.3
+# Open a pull request into development and merge it.
 
-# 2. Nothing else: Auto Release tags v1.4.3 and creates the release
+# 2. Release it through the release pull request (draft + label, then ready)
+gh pr create --draft --base main --head development --label release --title "Release v1.4.3" --body "..."
+gh pr ready development
+
+# 3. Nothing else: Auto Release tags v1.4.3 and creates the release
 #    once CI on main is green.
 ```
 
-## Pre-Release Versions (Optional)
+## Pre-Release Versions
 
-For release candidates or beta testing:
-
-```bash
-# Create RC tag
-git tag v1.5.0-rc.1
-git push origin v1.5.0-rc.1
-```
-
-Docker images will be tagged as:
-```
-agigante80/actual-sync:1.5.0-rc.1
-```
-
-**Note**: Pre-releases are not tagged as `:latest`.
+RC tags are not supported by Auto Release. Its newest-tag lookup would pick a
+tag like `v1.5.0-rc.1` and refuse `1.5.0` as a regression. If one is ever
+created, delete it (`git push origin :refs/tags/v1.5.0-rc.1`) before the
+release PR merges. See [Automated releases](#automated-releases).
 
 ## Version Verification
 
@@ -437,7 +453,7 @@ This is handled automatically in `.github/workflows/ci-cd.yml`
 - **Keep VERSION file in sync** with tags
 - **Use semantic versioning** strictly (MAJOR.MINOR.PATCH)
 - **Tag releases** from `main` branch only
-- **Write descriptive tag messages** (`git tag -a v1.5.0 -m "..."`)
+- **Do not tag by hand**: Auto Release tags once CI on main is green (see [Automated releases](#automated-releases))
 - **Test before tagging** (ensure CI passes on main)
 - **Document breaking changes** in commit messages and releases
 
@@ -504,8 +520,7 @@ spec:
 |--------|---------|
 | Get current version | `./scripts/get_version.sh` |
 | Update base version | `echo "1.5.0" > VERSION` |
-| Create release tag | `git tag v1.5.0 && git push origin v1.5.0` |
-| Create RC tag | `git tag v1.5.0-rc.1 && git push origin v1.5.0-rc.1` |
+| Create release tag | Do not tag by hand: Auto Release tags once CI on `main` is green |
 | List all tags | `git tag -l` |
 | Delete local tag | `git tag -d v1.5.0` |
 | Delete remote tag | `git push origin :refs/tags/v1.5.0` |

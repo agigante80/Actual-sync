@@ -324,12 +324,22 @@ services:
 See **[docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md)** for advanced Docker configuration.
 
 **Verifying the image:** every published image has a signed build provenance
-attestation and an SBOM. Check that the tag you pulled was built by this
-repository's CI from a specific commit:
+attestation and an SBOM. Pull the image, take the digest you pulled, then check
+that it was built by this repository's release workflow from `main` or a `v*`
+tag by a push (needs `gh` 2.97.0 or newer):
 
 ```bash
-gh attestation verify oci://ghcr.io/agigante80/actual-sync:latest --repo agigante80/Actual-sync
+docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/agigante80/actual-sync:latest
+gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
+  --repo agigante80/Actual-sync \
+  --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
+  --deny-self-hosted-runners \
+  --format json \
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
 ```
+
+The check passes only when the command exits 0 and prints `true`. A dispatched
+build, an empty result or any failure exits non-zero: do not run the image.
 
 Details and the SBOM download in [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md#verifying-the-image).
 
@@ -1361,7 +1371,7 @@ Comprehensive documentation is available in the `docs/` directory:
 - **[docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md)** - Security best practices
 
 ### Development & Contributing
-- **[CLAUDE.md](CLAUDE.md)** - Developer & AI-agent guide (commands, architecture, conventions)
+- **[AGENTS.md](AGENTS.md)** - Developer & AI-agent guide (commands, branches, doc map)
 - **[docs/CI_CD.md](docs/CI_CD.md)** - CI/CD pipeline and release process
 - **[docs/UNRAID_CA_PUBLISHING.md](docs/UNRAID_CA_PUBLISHING.md)** - Publishing to Unraid Community Apps
 
@@ -1448,9 +1458,10 @@ git push origin feature/amazing-feature
 - **Documentation** - Update relevant docs in `docs/` directory
 - **Commit Messages** - Use conventional commits (feat, fix, docs, chore, etc.)
 - **Pull Requests** - Include description, tests, and documentation updates
+- **Automated review** - The CodeRabbit app gives one advisory review per task pull request into `development`; it is never a required check (see [docs/CI_CD.md](docs/CI_CD.md#coderabbit-config-check))
 - **GitHub Actions** - Reference every action by full commit SHA with a `# vX.Y.Z` comment, never a tag or branch (CI fails otherwise; see [docs/CI_CD.md](docs/CI_CD.md#pinning-third-party-actions))
 
-See **[CLAUDE.md](CLAUDE.md)** for developer and AI-agent guidelines (commands, architecture, conventions).
+See **[AGENTS.md](AGENTS.md)** for developer and AI-agent guidelines (commands, branches, where each topic is documented).
 
 ---
 
