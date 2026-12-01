@@ -81,9 +81,14 @@ workflow (`.github/workflows/auto-release.yml`), which:
 3. Commits `chore(release): bump version to X.Y.Z`, creates the `vX.Y.Z` tag, and pushes both to `main`.
 4. Creates the GitHub Release with auto-generated notes.
 
+**Trusted runs only:** the workflow also requires that the CI run was started by
+a `push` to this repository. A pull request or a manual CI run never releases.
+
 **Recursion guard:** the bump commit re-triggers CI; the workflow skips when the
-head commit message starts with `chore(release): bump version`, so it releases
-once and stops.
+head commit message starts with `chore(release): bump version`, or when the
+head already carries a `v*` tag that has a GitHub Release, so it releases once
+and stops. A `v*` tag with no GitHub Release fails the run with the command that
+creates the missing release.
 
 **Authentication:** the workflow uses a **GitHub App token** (`APP_ID` /
 `APP_PRIVATE_KEY` secrets). The default `GITHUB_TOKEN` is intentionally not used —
