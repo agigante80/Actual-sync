@@ -1361,7 +1361,7 @@ Comprehensive documentation is available in the `docs/` directory:
 - **[docs/SECURITY_AND_PRIVACY.md](docs/SECURITY_AND_PRIVACY.md)** - Security best practices
 
 ### Development & Contributing
-- **[CLAUDE.md](CLAUDE.md)** - Developer & AI-agent guide (commands, architecture, conventions)
+- **[AGENTS.md](AGENTS.md)** - Developer & AI-agent guide (commands, branches, doc map)
 - **[docs/CI_CD.md](docs/CI_CD.md)** - CI/CD pipeline and release process
 - **[docs/UNRAID_CA_PUBLISHING.md](docs/UNRAID_CA_PUBLISHING.md)** - Publishing to Unraid Community Apps
 
@@ -1448,9 +1448,10 @@ git push origin feature/amazing-feature
 - **Documentation** - Update relevant docs in `docs/` directory
 - **Commit Messages** - Use conventional commits (feat, fix, docs, chore, etc.)
 - **Pull Requests** - Include description, tests, and documentation updates
+- **Automated review** - The CodeRabbit app gives one advisory review per task pull request into `development`; it is never a required check (see [docs/CI_CD.md](docs/CI_CD.md#coderabbit-config-check))
 - **GitHub Actions** - Reference every action by full commit SHA with a `# vX.Y.Z` comment, never a tag or branch (CI fails otherwise; see [docs/CI_CD.md](docs/CI_CD.md#pinning-third-party-actions))
 
-See **[CLAUDE.md](CLAUDE.md)** for developer and AI-agent guidelines (commands, architecture, conventions).
+See **[AGENTS.md](AGENTS.md)** for developer and AI-agent guidelines (commands, branches, where each topic is documented).
 
 ---
 

@@ -160,15 +160,19 @@ ghcr.io/agigante80/actual-sync:latest
 
 ### Manual Bumping (Recommended)
 
-1. **Update VERSION file** (on `main` branch):
+1. **Update VERSION file** (on `development`, through a pull request, never a push to `main`):
    ```bash
+   git checkout development
+   git checkout -b chore/release-1.5.0
    echo "1.5.0" > VERSION
    git add VERSION
    git commit -m "chore: bump version to 1.5.0"
-   git push origin main
+   git push origin chore/release-1.5.0
    ```
+   Open a pull request into `development`, merge it, then release `development` into
+   `main` with the release pull request (see [Release Process](#release-process)).
 
-2. **Create release tag**:
+2. **Create release tag** (once the release pull request has merged to `main`):
    ```bash
    git tag v1.5.0
    git push origin v1.5.0
@@ -264,6 +268,22 @@ Bug fixes and minor improvements:
 
 ## Release Process
 
+### Release pull request
+
+`main` receives changes only through a release pull request from `development`. Create it as a
+draft with the `release` label, then mark it ready:
+
+```bash
+gh pr create --draft --base main --head development --label release --title "Release vX.Y.Z" --body "..."
+gh pr ready
+```
+
+Why a draft first: GitHub cannot attach a label at the `opened` event (`gh pr create --label`
+adds it a moment after), and the CodeRabbit app skips drafts. Marking the pull request ready after
+the label is on is what keeps the release pull request out of the app's automatic review (one
+review per change; see [docs/CI_CD.md](CI_CD.md#coderabbit-config-check)). Never skip it with a
+title keyword: the title is written by the pull request author.
+
 ### Full Release Workflow
 
 1. **Prepare release branch** (optional for complex releases):
@@ -291,12 +311,13 @@ Bug fixes and minor improvements:
    - Issue with B when C
    ```
 
-4. **Merge to main**:
+4. **Merge to main** through the release pull request, never by pushing to `main`.
+   Merge the release branch into `development` by pull request, then:
    ```bash
-   git checkout main
-   git merge --no-ff release/1.5.0
-   git push origin main
+   gh pr create --draft --base main --head development --label release --title "Release v1.5.0" --body "..."
+   gh pr ready
    ```
+   The maintainer merges the release pull request.
 
 5. **Do not tag by hand.** Once CI is green on `main`, the Auto Release
    workflow tags `v1.5.0` and creates the GitHub Release itself (see
@@ -318,13 +339,20 @@ Bug fixes and minor improvements:
 For urgent fixes:
 
 ```bash
-# 1. Update VERSION
+# 1. Update VERSION on a branch from development
+git checkout development
+git checkout -b fix/urgent-1.4.3
 echo "1.4.3" > VERSION
 git add VERSION
 git commit -m "chore: bump to 1.4.3"
-git push origin main
+git push origin fix/urgent-1.4.3
+# Open a pull request into development and merge it.
 
-# 2. Nothing else: Auto Release tags v1.4.3 and creates the release
+# 2. Release it through the release pull request (draft + label, then ready)
+gh pr create --draft --base main --head development --label release --title "Release v1.4.3" --body "..."
+gh pr ready
+
+# 3. Nothing else: Auto Release tags v1.4.3 and creates the release
 #    once CI on main is green.
 ```
 

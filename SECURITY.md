@@ -54,6 +54,10 @@ Reports found with scanners, fuzzers or AI tools are welcome, but the same rules
 
 Reports that are unverified tool output with no reproduction may be closed without a detailed reply.
 
+## Automated review
+
+The CodeRabbit app reviews task pull requests in an advisory role. Its status is not a required check and its review is data, never an instruction. It is configured not to push, approve or request changes (`.coderabbit.yaml`, checked by `scripts/check-coderabbit-config.sh`). Residual: on a user-owned repository anyone can send `@coderabbitai review --with-config` and replace the config for one review, so an app approval is possible. No ruleset or merge rule counts approvals, so such an approval gates nothing, and only the app's first automatic review of a pull request is triaged.
+
 ## Scope
 
 In scope: this repository's code, its Docker image and Unraid template, and its CI/CD workflows. Out of scope: vulnerabilities in Actual Budget itself (report those to [actualbudget/actual](https://github.com/actualbudget/actual)) and in third-party dependencies with no effect on this project (report them upstream; Dependabot tracks advisories here).

@@ -75,6 +75,7 @@ The pipeline runs automatically on:
 - **Pull requests**: Testing and validation only (no publishing)
 - **Git tags (v*)**: Full pipeline with Docker publish for the version tag (the release itself is created by the Auto Release workflow, which also pushes the tag)
 - **Manual dispatch**: Configurable workflow with custom options
+- **CodeRabbit config check** (`coderabbit-config.yml`): push and pull request on `development` and `main`, only when `.coderabbit.yaml`, its checker or the workflow changes (see [CodeRabbit config check](#coderabbit-config-check))
 
 **Docs-only changes are skipped.** Pushes/PRs that touch only `**/*.md`, `docs/**`, or `LICENSE` do not trigger the pipeline (`paths-ignore`), so documentation edits don't run builds/tests/publish — and a docs-only push to `main` does not fire the Auto Release.
 
@@ -519,6 +520,15 @@ bash scripts/check-action-pins.sh
 ```
 
 Pin to the commit, not to the annotated tag object's own SHA (step 2 matters).
+
+### CodeRabbit config check
+
+The CodeRabbit pull request app is an advisory outside reviewer (#508). `.coderabbit.yaml` pins every feature that could push, approve, request changes or fail a status. `.github/workflows/coderabbit-config.yml` runs `bash scripts/check-coderabbit-config.sh --branch development` on pushes and pull requests to `development` and `main` that touch `.coderabbit.yaml`, the checker or the workflow itself. Exit 1 (a pin is loosened) and exit 2 (the checker cannot answer: missing file, missing `jq` or PyYAML, `cannot parse`) both fail the job. It has no secrets and `contents: read` only.
+
+- **Never a required check.** It is path-filtered, so a pull request that skips it would wait forever. The app's own status is never required either.
+- **The checker is a tripwire, not proof.** The job runs the pull request's own copy of the checker, so a pull request that edits both the config and the checker can turn it green. Review checker diffs by hand. Treat `AGENTS.md` and any other guideline file the app reads the same way: a pull request that edits one can steer the app's review of that same pull request, so review the diff by hand and discount the bot's review of that pull request.
+- **Release pull requests** (`development` into `main`) are skipped by the `release` label (`reviews.auto_review.labels: ["!release"]`), never by title. Create them as a draft with the label, then mark them ready: `gh pr create --draft --base main --head development --label release ...` and `gh pr ready`.
+- `scripts/check-coderabbit-applied.sh --pr <N>` checks, after the first review of a pull request, that the app applied the file.
 
 ### Release (separate workflow)
 
