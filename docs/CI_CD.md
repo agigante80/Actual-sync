@@ -1408,7 +1408,7 @@ shows where an image was built, not that the build was authorised; see
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
 
 Build cache (#524): for tags whose commit carries the #524 change (first
-covered version: to be filled in at release), the `X.Y.Z` and `latest`
+covered version: v1.25.4), the `X.Y.Z` and `latest`
 attestations come from uncached `v*` tag builds, and `main` builds publish only
 the `main` tag. `main` and `development` builds still use the shared cache.
 Tags `v1.25.3` and earlier keep the old workflow, because a manual dispatch or
