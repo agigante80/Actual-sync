@@ -22,10 +22,11 @@ const FIXTURES = path.join(__dirname, 'fixtures');
 // refs/heads/main or at a semver release tag. Anchored, dots escaped.
 const CANONICAL_REGEX =
     '^https://github\\.com/agigante80/Actual-sync/\\.github/workflows/ci-cd\\.yml@refs/(heads/main|tags/v[0-9]+\\.[0-9]+\\.[0-9]+)$';
-const CANONICAL_JQ = 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")';
+const CANONICAL_JQ =
+    'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end';
 
 // Historical records are not scanned.
-const EXCLUDED = [/^docs\/plans\//, /^docs\/roadmap\.md$/, /(^|\/)CHANGELOG/i];
+const EXCLUDED = [/^docs\/plans\//, /^docs\/roadmap\.md$/, /(^|\/)CHANGELOG/i, /^src\/__tests__\/fixtures\//];
 
 // Expected full commands per file. Every other scanned file must hold none.
 const EXPECTED_COUNTS = {
@@ -35,26 +36,16 @@ const EXPECTED_COUNTS = {
     '.github/workflows/ci-cd.yml': 1,
 };
 
-function walk(dir, out = []) {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) walk(full, out);
-        else out.push(full);
-    }
-    return out;
-}
-
+// Every tracked doc, workflow or script, so a copy added anywhere is checked.
 function scannedFiles() {
-    const rels = ['README.md'];
-    for (const dir of ['docs', 'docker/description', '.github/workflows']) {
-        const abs = path.join(ROOT, dir);
-        if (fs.existsSync(abs)) {
-            walk(abs).forEach((f) => rels.push(path.relative(ROOT, f).split(path.sep).join('/')));
-        }
-    }
-    return rels
-        .filter((r) => /\.(md|yml|yaml|txt)$/.test(r))
-        .filter((r) => !EXCLUDED.some((re) => re.test(r)));
+    const r = spawnSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' });
+    if (r.error || r.status !== 0) throw new Error('git ls-files failed: ' + (r.error || r.stderr));
+    return r.stdout
+        .split('\n')
+        .filter((rel) => /\.(md|yml|yaml|sh)$/.test(rel))
+        .filter((rel) => !EXCLUDED.some((re) => re.test(rel)))
+        .filter((rel) => rel !== 'src/__tests__/attestationVerifyDocs.test.js')
+        .filter((rel) => fs.existsSync(path.join(ROOT, rel)));
 }
 
 // Strip leading whitespace and `#` comment prefixes, join `\` continuations, and keep
@@ -67,6 +58,8 @@ function extractCommands(text) {
         const at = lines[i].indexOf('gh attestation verify');
         if (at === -1) continue;
         let cmd = lines[i].slice(at);
+        // A wrapped line (no `\`) can carry the image reference on the next line.
+        if (!cmd.includes('oci://') && !cmd.endsWith('\\') && i + 1 < lines.length) cmd += ' ' + lines[i + 1];
         while (cmd.endsWith('\\') && i + 1 < lines.length) {
             cmd = cmd.slice(0, -1).trimEnd() + ' ' + lines[++i];
         }
@@ -178,6 +171,19 @@ describe('documented attestation verify command (#520)', () => {
         expect(checkCommand(base)).toEqual([]);
     });
 
+    test('the extractor joins a wrapped line and ignores prose without an image reference', () => {
+        const wrappedForm = '# gh attestation verify\n#   oci://ghcr.io/x/y@sha256:<digest> --repo a/b\n';
+        expect(extractCommands(wrappedForm)).toHaveLength(1);
+        expect(checkCommand(extractCommands(wrappedForm)[0]).length).toBeGreaterThan(0);
+        expect(extractCommands('Run gh attestation verify to check an image.\nNext paragraph.\n')).toHaveLength(0);
+    });
+
+    test('ci-cd.yml is not callable (workflow_call would let a caller sign under this workflow identity)', () => {
+        // The signer regex pins the signing workflow file, not the workflow that called it.
+        const yml = fs.readFileSync(path.join(ROOT, '.github/workflows/ci-cd.yml'), 'utf8');
+        expect(yml).not.toMatch(/^\s*workflow_call\s*:/m);
+    });
+
     test('the documented minimum gh version is 2.97.0 or newer', () => {
         const doc = fs.readFileSync(path.join(ROOT, 'docs/DOCKER_DEPLOYMENT.md'), 'utf8');
         const m = doc.match(/`gh` (\d+)\.(\d+)\.(\d+) or newer/);
@@ -228,33 +234,54 @@ describe('signer regex (#520)', () => {
 describe('Build Trigger expression against recorded --format json output (#520)', () => {
     const load = (name) => JSON.parse(fs.readFileSync(path.join(FIXTURES, name), 'utf8'));
 
-    // Same logic as CANONICAL_JQ: every attestation must report buildTrigger == "push".
-    const allPush = (docs) => docs.every((d) => d.verificationResult.signature.certificate.buildTrigger === 'push');
+    // Same logic as CANONICAL_JQ: a non-empty set where every attestation reports push.
+    const allPush = (docs) =>
+        docs.length > 0 && docs.every((d) => d.verificationResult.signature.certificate.buildTrigger === 'push');
 
-    const jq = (file) => {
-        const r = spawnSync('jq', [CANONICAL_JQ, path.join(FIXTURES, file)], { encoding: 'utf8' });
-        return r.error ? null : r.stdout.trim();
+    // Runs jq on a file; null when jq is not installed.
+    const jqRun = (file) => {
+        const r = spawnSync('jq', [CANONICAL_JQ, file], { encoding: 'utf8' });
+        return r.error ? null : { out: r.stdout.trim(), status: r.status };
     };
+    const jq = (name) => jqRun(path.join(FIXTURES, name));
 
     // attestation-verify-push.json is the certificate part of a real `gh attestation
     // verify --format json` run against ghcr.io/agigante80/actual-sync:latest (gh 2.97.0,
     // v1.25.3 tag build). attestation-verify-dispatch.json is the same record with
     // buildTrigger and githubWorkflowTrigger set to workflow_dispatch: no real dispatched
     // attestation exists, and an old release tag is deliberately not run to make one.
-    test('a push build prints true', () => {
+    test('a push build prints true and exits 0', () => {
         const docs = load('attestation-verify-push.json');
         expect(allPush(docs)).toBe(true);
         expect(new RegExp(CANONICAL_REGEX).test(docs[0].verificationResult.signature.certificate.subjectAlternativeName)).toBe(true);
-        const out = jq('attestation-verify-push.json');
-        if (out !== null) expect(out).toBe('true');
+        const r = jq('attestation-verify-push.json');
+        if (r !== null) expect(r).toEqual({ out: 'true', status: 0 });
     });
 
-    test('a manually dispatched build with a matching signer prints false', () => {
+    test('a manually dispatched build with a matching signer exits non-zero', () => {
         const docs = load('attestation-verify-dispatch.json');
         // The signer is acceptable, so only the Build Trigger check rejects it.
         expect(new RegExp(CANONICAL_REGEX).test(docs[0].verificationResult.signature.certificate.subjectAlternativeName)).toBe(true);
         expect(allPush(docs)).toBe(false);
-        const out = jq('attestation-verify-dispatch.json');
-        if (out !== null) expect(out).toBe('false');
+        const r = jq('attestation-verify-dispatch.json');
+        if (r !== null) {
+            expect(r.status).not.toBe(0);
+            expect(r.out).not.toBe('true');
+        }
+    });
+
+    test('an empty attestation set exits non-zero', () => {
+        expect(allPush([])).toBe(false);
+        const tmp = path.join(require('os').tmpdir(), `attest-empty-${process.pid}.json`);
+        fs.writeFileSync(tmp, '[]');
+        try {
+            const r = jqRun(tmp);
+            if (r !== null) {
+                expect(r.status).not.toBe(0);
+                expect(r.out).not.toBe('true');
+            }
+        } finally {
+            fs.unlinkSync(tmp);
+        }
     });
 });

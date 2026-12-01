@@ -576,7 +576,7 @@ jobs:
       #     --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
       #     --deny-self-hosted-runners \
       #     --format json \
-      #     --jq 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")'
+      #     --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
       - name: Attest build provenance (Docker Hub)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

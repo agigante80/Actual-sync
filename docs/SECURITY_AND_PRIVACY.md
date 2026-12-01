@@ -351,10 +351,10 @@ gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
   --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
   --deny-self-hosted-runners \
   --format json \
-  --jq 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")'
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
 ```
 
-It passes when it exits 0 and prints `true`; anything else is a failure. Needs `gh` 2.97.0 or newer.
+It passes when it exits 0 and prints `true`; a dispatched build or an empty result exits non-zero. Needs `gh` 2.97.0 or newer (the version the command was verified on).
 
 **Caveat, recorded on purpose:** provenance attests how and where an artifact
 was built. It does not attest that the build was authorised, that the commit

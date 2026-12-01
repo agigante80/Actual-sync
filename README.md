@@ -335,11 +335,11 @@ gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
   --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
   --deny-self-hosted-runners \
   --format json \
-  --jq 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")'
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
 ```
 
-The check passes only when the command exits 0 and prints `true`. Any other
-output, or a non-zero exit, means do not run the image.
+The check passes only when the command exits 0 and prints `true`. A dispatched
+build, an empty result or any failure exits non-zero: do not run the image.
 
 Details and the SBOM download in [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md#verifying-the-image).
 

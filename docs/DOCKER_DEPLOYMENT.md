@@ -335,8 +335,9 @@ The attestation ties the image digest to the exact commit and workflow run
 that built it, so you can check that the tag you pulled was built by this
 repository and not re-tagged from somewhere else.
 
-**Check the provenance** with the GitHub CLI (`gh` 2.97.0 or newer; older
-versions have a certificate-identity matching flaw, CVE-2026-64655). Verify the
+**Check the provenance** with the GitHub CLI (`gh` 2.97.0 or newer, the
+version this command was verified on; CVE-2026-64655 affects the
+`--signer-repo` and `--signer-workflow` flags, which this command avoids). Verify the
 digest you pulled, not the tag: a tag is resolved at verify time and can point at
 a different image than the one you have. Get the digest from your local copy, then
 check it against the pinned signer:
@@ -348,7 +349,7 @@ gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
   --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
   --deny-self-hosted-runners \
   --format json \
-  --jq 'all(.[]; .verificationResult.signature.certificate.buildTrigger == "push")'
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
 ```
 
 What the flags pin:
@@ -362,14 +363,14 @@ What the flags pin:
 - `--deny-self-hosted-runners` rejects attestations made on self-hosted runners.
 - `--format json --jq` reads the certificate's Build Trigger. Every release image
   is built by a push, so a manually dispatched build (or a re-run of a manual
-  build) does not print `true`.
+  build) or an empty result makes the filter fail with a non-zero exit.
 
-The check passes only when the command exits 0 **and** prints `true`. Any other
-output (`false`, empty) or a non-zero exit is a failure: do not run the image. The
-command prints nothing else on success. Running the same command without the
-`--jq` line prints the human-readable block below. Drop only `--jq` and
-`--format json` for a look at the details, never `--cert-identity-regex`: a
-repository-only check also accepts an image built from any branch.
+The check passes only when the command exits 0 **and** prints `true`. A dispatched
+build or an empty result exits non-zero, and any other failure is a failure too:
+do not run the image. The command prints nothing else on success. To see the
+human-readable block below, run it without the `--format json` and `--jq` lines.
+Never drop `--cert-identity-regex`: a repository-only check also accepts an image
+built from any branch.
 
 ```
 ✓ Verification succeeded!
