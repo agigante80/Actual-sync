@@ -532,14 +532,21 @@ version on each successful `main` run and creates the release.
 
 **Trigger**: `workflow_run` — when "CI/CD Pipeline" completes on `main`.
 
-**Guard**: only runs if `workflow_run.conclusion == 'success'`; skips its own bump
-commit (message prefix `chore(release): bump version`) to avoid a release loop.
+**Guard**: only runs if `workflow_run.conclusion == 'success'`, the CI run was
+started by a `push` (not a pull request and not a manual run), and it came from
+this repository (`workflow_run.head_repository.full_name == github.repository`).
+The `branches: [main]` filter alone matches only the branch name, which a fork
+pull request can also carry. Runs are serialized by a `concurrency` group. It
+skips its own bump commit (message prefix `chore(release): bump version`) and any
+commit that already carries a released `v*` tag, to avoid a release loop. A
+`v*` tag with no GitHub Release fails the run and prints the `gh release create`
+command that finishes it.
 
 **Steps**:
 1. Generate a GitHub App token (`APP_ID` / `APP_PRIVATE_KEY` secrets).
 2. Check out the exact validated commit (`workflow_run.head_sha`).
 3. `npm run version:bump -- patch` (updates `VERSION`, `package.json`, `package-lock.json`).
-4. Commit, tag `vX.Y.Z`, push commit + tag to `main`.
+4. Commit, tag `vX.Y.Z`, push commit + tag to `main` in one atomic push. The checkout keeps no credentials (`persist-credentials: false`); only this push step gets the App token.
 5. Create the GitHub Release with auto-generated notes.
 
 > The App token is required (not `GITHUB_TOKEN`) so the new `v*` tag triggers this
