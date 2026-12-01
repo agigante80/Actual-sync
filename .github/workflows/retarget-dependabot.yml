@@ -29,8 +29,9 @@ name: Retarget Dependabot PRs
 #
 # A scheduled run is not Dependabot-initiated, so it gets normal Actions secrets
 # and a normal token. The cost is latency: a security PR may sit on `main` for
-# up to an hour. Nothing merges it in that window, and `main` is protected by
-# the same review as any other branch.
+# up to an hour. Nothing merges it in that window. Neither `main` nor
+# `development` has branch protection or a ruleset today; the ruleset of #508
+# (maintainer step 3) will protect both once it exists.
 #
 # NOTE ON ACTIVATION: scheduled workflows only run from the DEFAULT branch. This
 # does nothing until merged to `main`. `npm run drift:check` reports that (#204).

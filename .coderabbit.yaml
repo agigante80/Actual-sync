@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# Hardened CodeRabbit configuration, from forge-kit's coderabbit-config skill.
+# The reviewer is ADVISORY: nothing here lets it push, approve, request changes or fail a status.
+# Fill two values (the integration branch, your dependency bots), then run
+# check-coderabbit-config.sh, which fails if any pin below is loosened or removed.
+# Most pins are written out although they match today's vendor default: a default can change.
+
+# Leave `version` out: without it the app reads this file as V2, the schema these pins were read
+# from, and the vendor's own CLI validator fails a file that sets it.
+
+# No parent layer: with inheritance on, an organisation-level config fills every key this file
+# leaves out.
+inheritance: false
+
+reviews:
+  # Local adaptation (not from the template): the summary stays out of the pull request
+  # description, which the author owns, and goes in the walkthrough comment instead.
+  high_level_summary: false
+  high_level_summary_in_walkthrough: true
+
+  # Never a gate.
+  fail_commit_status: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+    # No overrides on purpose. With enabled false an approve command gets no approval, and
+    # an override entry without paths or teams was reported to make the app reject this whole file.
+
+  # Quiet.
+  auto_apply_labels: false
+  auto_assign_reviewers: false
+
+  # No rules written here: the app reads its default guideline files, AGENTS.md and CLAUDE.md
+  # among them, plus any knowledge_base.code_guidelines.filePatterns, and learnings are off
+  # (knowledge_base below). Only tracked files are read. A filePatterns string entry governs its
+  # own directory only; for rules everywhere write `- files: "<path>"` with `applyTo: "**"`.
+  path_instructions: []
+
+  auto_review:
+    drafts: false
+    # Without this only the default branch is reviewed. Each entry is read as a regex. Pull
+    # requests into the default branch are reviewed whatever this lists; to skip one, use a
+    # `!<label>` entry in `labels`, never `ignore_title_keywords` (the author writes the title).
+    base_branches:
+      - "^development$"
+    # The release pull request (development into main) is skipped by label, not by title:
+    # it is created as a draft with the label, then marked ready (gh pr ready development).
+    # Never ignore_title_keywords: the author writes the title.
+    labels:
+      - "!release"
+    # One outside review per pull request (independent-reviewer contract, item 3): with this
+    # off, a push to an open pull request starts no automatic review. A `@coderabbitai review`
+    # comment still runs one. The vendor default is true, so the checker requires the key.
+    auto_incremental_review: false
+    # Bot accounts only, by exact login. A person listed here silently loses their review.
+    ignore_usernames:
+      - "dependabot[bot]"
+      - "actual-mcp-dependency-updater[bot]"
+
+  # Nothing may push. Each of these commits to a branch or opens a pull request when someone
+  # with write access asks for it in a comment, and that branch's workflows then run.
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+    custom: []
+  post_merge_actions: []
+
+issue_enrichment:
+  auto_enrich:
+    enabled: false
+  planning:
+    enabled: false
+    auto_planning:
+      enabled: false
+  labeling:
+    auto_apply_labels: false
+
+chat:
+  auto_reply: false
+
+knowledge_base:
+  # Learnings off: anyone can add one in a pull request or issue, and it would be a second
+  # source of review rules. This also turns off issue and pull request context.
+  opt_out: true
+  code_guidelines:
+    enabled: true
+    # Tracked doc map for contributors and the app. `applyTo: "**"` makes it apply everywhere:
+    # a plain string entry would govern only its own directory.
+    filePatterns:
+      - files: "AGENTS.md"
+        applyTo: "**"

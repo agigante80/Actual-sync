@@ -399,6 +399,7 @@ describe('catalogue integrity guards (hermetic — tracked files only)', () => {
             'auto-release.yml': ['workflow_run'],
             'codeql-analysis.yml': ['schedule'],
             'dependency-update.yml': ['schedule'],
+            'metrics-badges.yml': ['workflow_run'],
             'retarget-dependabot.yml': ['schedule'],
             // OpenSSF Scorecard (#255): weekly cron, and Scorecard analyses the default
             // branch only, so default-branch-only is the intended behaviour.

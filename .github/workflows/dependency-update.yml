@@ -21,8 +21,8 @@ name: Actual API Release Train
 # auto-patch fire. Do not add a version:bump step.
 #
 # WHY STEP 1 EXISTS AND WHY IT RUNS FIRST: metrics-badges.yml pushes a badge
-# commit to main after every v* tag, and auto-release.yml pushes a bump commit,
-# so main permanently drifts ahead of development after each release. Syncing at
+# commit to main after every successful Auto Release run on main, and
+# auto-release.yml pushes a bump commit, so main permanently drifts ahead of development after each release. Syncing at
 # the START of the next daily run is race-free — the previous release has long
 # settled. Back-merging at the END instead would race the bump + badge pushes and
 # miss exactly the commits that cause the drift.
