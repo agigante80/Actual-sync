@@ -324,12 +324,22 @@ services:
 See **[docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md)** for advanced Docker configuration.
 
 **Verifying the image:** every published image has a signed build provenance
-attestation and an SBOM. Check that the tag you pulled was built by this
-repository's CI from a specific commit:
+attestation and an SBOM. Pull the image, take the digest you pulled, then check
+that it was built by this repository's release workflow from `main` or a `v*`
+tag by a push (needs `gh` 2.97.0 or newer):
 
 ```bash
-gh attestation verify oci://ghcr.io/agigante80/actual-sync:latest --repo agigante80/Actual-sync
+docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/agigante80/actual-sync:latest
+gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
+  --repo agigante80/Actual-sync \
+  --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
+  --deny-self-hosted-runners \
+  --format json \
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
 ```
+
+The check passes only when the command exits 0 and prints `true`. A dispatched
+build, an empty result or any failure exits non-zero: do not run the image.
 
 Details and the SBOM download in [docs/DOCKER_DEPLOYMENT.md](docs/DOCKER_DEPLOYMENT.md#verifying-the-image).
 

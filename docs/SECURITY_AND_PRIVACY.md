@@ -341,9 +341,20 @@ npm audit --audit-level=high
 
 Every published Docker image carries a BuildKit SBOM (SPDX) and SLSA provenance
 in the registry, plus a signed GitHub artifact attestation per registry. The
-SBOM is also attached to each GitHub release. Users verify with
-`gh attestation verify oci://<image>:<tag> --repo agigante80/Actual-sync`
-(see [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md#verifying-the-image)).
+SBOM is also attached to each GitHub release. Users verify the digest they pulled with a command that pins the signer
+workflow and ref and requires a push build (#520). The command and the meaning of each flag
+are in [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md#verifying-the-image):
+
+```bash
+gh attestation verify oci://ghcr.io/agigante80/actual-sync@sha256:<digest> \
+  --repo agigante80/Actual-sync \
+  --cert-identity-regex '^https://github\.com/agigante80/Actual-sync/\.github/workflows/ci-cd\.yml@refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$' \
+  --deny-self-hosted-runners \
+  --format json \
+  --jq 'if length > 0 and all(.[]; .verificationResult.signature.certificate.buildTrigger == "push") then true else error("not a push build from a release ref") end'
+```
+
+It passes when it exits 0 and prints `true`; a dispatched build or an empty result exits non-zero. Needs `gh` 2.97.0 or newer (the version the command was verified on).
 
 **Caveat, recorded on purpose:** provenance attests how and where an artifact
 was built. It does not attest that the build was authorised, that the commit
@@ -368,6 +379,26 @@ workflow pushed to any branch can still publish and sign a GHCR image with
 was authorised. This is outside #510; tracked in
 [#520](https://github.com/agigante80/Actual-sync/issues/520). Environments are also only
 as strong as the protection of `main` and `development` (setup step 1 in CI/CD).
+
+**What remains after #520.** The documented check now rejects an image attested from
+any ref other than `main` or a `v*` tag, and a manually dispatched build. It cannot
+tell an authorised build from an unauthorised one on those refs: until the
+maintainer applies a `v*` tag ruleset and `main` branch protection, an identity
+with write access can still push `main` or a `v*` tag and obtain an attestation that
+passes it. Also open, tracked in [#520](https://github.com/agigante80/Actual-sync/issues/520):
+
+- Attestations produced before this check stay valid, because `gh attestation verify`
+  has no not-before filter. Pin a known-good digest.
+- `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY` are still repository-level secrets beside
+  the environments until they are deleted (#510).
+- A release build that reads the shared Actions build cache can sign cache content
+  from an earlier run of another trigger: provenance does not cover build-cache
+  inputs. Fixed for new builds by [#524](https://github.com/agigante80/Actual-sync/issues/524).
+  Re-running an old release push run (tags v1.22.0 to v1.25.2) uses that tag's own
+  workflow, so #524 does not close that route; it closes as the re-run windows expire
+  (about 2026-12-04 for v1.22.1 to v1.25.1, about 2026-12-31 for v1.25.2) or when the
+  maintainer deletes those runs.
+- Provenance does not show that an image is current.
 
 ### Security Updates
 
