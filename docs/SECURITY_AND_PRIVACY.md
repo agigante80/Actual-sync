@@ -365,7 +365,9 @@ reading either secret declares its environment.
 **Residual risk, recorded on purpose:** environments do not cover the GHCR path. A
 workflow pushed to any branch can still publish and sign a GHCR image with
 `GITHUB_TOKEN`, so an attestation shows where an image was built, not that the build
-was authorised. This is outside #510 and tracked separately.
+was authorised. This is outside #510; tracked in
+[#520](https://github.com/agigante80/Actual-sync/issues/520). Environments are also only
+as strong as the protection of `main` and `development` (setup step 1 in CI/CD).
 
 ### Security Updates
 

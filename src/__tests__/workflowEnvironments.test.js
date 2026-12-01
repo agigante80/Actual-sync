@@ -28,14 +28,31 @@ function environmentName(job) {
     return env && typeof env === 'object' ? env.name : env;
 }
 
+/** Every string value in a parsed YAML node (keys excluded). */
+function strings(node, out = []) {
+    if (typeof node === 'string') out.push(node);
+    else if (Array.isArray(node)) node.forEach(n => strings(n, out));
+    else if (node && typeof node === 'object') Object.values(node).forEach(n => strings(n, out));
+    return out;
+}
+
+/** secrets.NAME, secrets .NAME, secrets['NAME'] and secrets["NAME"]. */
+const secretRef = (name) =>
+    new RegExp(`secrets\\s*(?:\\.\\s*${name}\\b|\\[\\s*['"]${name}['"]\\s*\\])`);
+
 /** Every job that reads a pinned secret must name that secret's environment. */
 function checkEnvironments(text) {
     const problems = [];
     const matched = [];
     for (const [id, job] of Object.entries(parse(text).jobs || {})) {
-        const body = JSON.stringify(job);
+        const all = strings(job);
+        // Passing every secret defeats the per-name check below.
+        if (job.secrets === 'inherit' || all.some(v => /toJSON\(\s*secrets\s*\)/.test(v))) {
+            problems.push(`${id}: passes all secrets; name each secret instead`);
+        }
         for (const [secret, wanted] of Object.entries(SECRET_ENV)) {
-            if (!body.includes(`secrets.${secret}`)) continue;
+            const re = secretRef(secret);
+            if (!all.some(v => re.test(v))) continue;
             matched.push(`${id}:${secret}`);
             const actual = environmentName(job);
             if (!actual) {
@@ -94,6 +111,25 @@ describe('release secrets sit behind environments (#510)', () => {
         expect(checkEnvironments(text).problems).toEqual([
             'release-train: secrets.APP_PRIVATE_KEY requires environment: release-app',
         ]);
+    });
+
+    const inMemory = (step, extra = {}) => ({
+        jobs: { j: { 'runs-on': 'ubuntu-latest', environment: 'release', ...extra, steps: [step] } },
+    });
+    const check = (wf) => checkEnvironments(yaml.dump(wf)).problems;
+
+    it.each([
+        ['dot', { run: 'echo ${{ secrets.APP_PRIVATE_KEY }}' }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
+        ['single-quote bracket', { run: "echo ${{ secrets['APP_PRIVATE_KEY'] }}" }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
+        ['double-quote bracket', { run: 'echo ${{ secrets["APP_PRIVATE_KEY"] }}' }, 'j: secrets.APP_PRIVATE_KEY requires environment: release-app'],
+        ['toJSON', { run: 'echo ${{ toJSON(secrets) }}' }, 'j: passes all secrets; name each secret instead'],
+    ])('flags the %s form', (_form, step, expected) => {
+        expect(check(inMemory(step))).toEqual([expected]);
+    });
+
+    it('flags secrets: inherit', () => {
+        const wf = { jobs: { j: { uses: './.github/workflows/x.yml', secrets: 'inherit' } } };
+        expect(check(wf)).toEqual(['j: passes all secrets; name each secret instead']);
     });
 
     it.each(files)('%s interpolates no event data in an environment job run: script', (file) => {

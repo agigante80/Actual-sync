@@ -280,6 +280,9 @@ jobs:
           # branch on origin, cut from an older main (different SHA, not a
           # fast-forward). Recreate it at the current state rather than fail.
           git push --force origin "$BRANCH"
+          # The exact commit this job pushed; the merge is pinned to it so a
+          # later push to the branch cannot ride in on the CI result.
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           # Reuse an existing open PR for this branch if a prior run made one.
           EXISTING=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
@@ -345,9 +348,11 @@ jobs:
           LATEST: ${{ steps.latest.outputs.version }}
           GH_TOKEN: ${{ steps.token2.outputs.token }}
           PR: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
         run: |
           set -euo pipefail
-          gh pr merge "$PR" --merge --delete-branch
+          # Refuses to merge when the branch moved after CI ran on HEAD_SHA.
+          gh pr merge "$PR" --merge --delete-branch --match-head-commit "$HEAD_SHA"
           echo "PR #$PR merged to main"
 
       # WHY THIS EXISTS: without it, this workflow ends at the merge and merely

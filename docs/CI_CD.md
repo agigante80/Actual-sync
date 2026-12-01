@@ -71,7 +71,7 @@ The CI/CD pipeline consists of 11 interconnected jobs that run in a specific ord
 The pipeline runs automatically on:
 
 - **Push to main branch**: Full pipeline + Docker publish; on success triggers the separate Auto Release workflow (patch-bump + GitHub Release)
-- **Push to develop branch**: Full pipeline with development tags
+- **Push to development branch**: Full pipeline with development tags
 - **Pull requests**: Testing and validation only (no publishing)
 - **Git tags (v*)**: Full pipeline with Docker publish for the version tag (the release itself is created by the Auto Release workflow, which also pushes the tag)
 - **Manual dispatch**: Configurable workflow with custom options
@@ -1314,11 +1314,19 @@ Each step only after the one before:
 
 0. Confirm on Docker Hub that the account is a personal namespace, and create the new
    PAT ("Read, Write, Delete").
-1. Confirm the project GitHub App appears in the ruleset bypass picker (Settings,
+1. Before moving any secret, confirm an active ruleset on `main` and `development`
+   (`gh api repos/{owner}/{repo}/rulesets` lists it) that a non-bypass actor cannot
+   complete a merge through: "restrict updates" with the repository admin role and
+   the release App as bypass actors (the maintainer merges through the admin bypass),
+   or a required code-owner approval on `.github/**`. Environments are only as strong
+   as the protection of `main` and `development`; without it they do not hold.
+   Then confirm the project GitHub App appears in the ruleset bypass picker (Settings,
    Rules, Rulesets, bypass list). If it does not, release tags must be pushed by hand
    as repository admin. Then create both environments with their policies and no
    required reviewers, and the `v*` tag ruleset (restrict creation, update and
    deletion; block force pushes; bypass: repository admin role and the project App).
+   Check the policy took: `gh api repos/{owner}/{repo}/environments/release/deployment-branch-policies --jq '.branch_policies[]|{name,type}'`
+   must show type `tag` for `v*` (and `branch` for `main` and `development`).
 2. Add `DOCKERHUB_TOKEN` to `release` and `APP_PRIVATE_KEY` to `release-app` (new
    values; GitHub never returns a secret).
 3. Merge the workflow change to `development`; confirm that run is green.
@@ -1329,14 +1337,17 @@ Each step only after the one before:
    run are green.
 6. Only then revoke the old Docker Hub token and delete the old App private key.
 
-A job naming an environment before step 2 fails at login; deleting the repository
-copies before step 4 breaks the scheduled workflows.
+Merging before the environments exist breaks nothing: GitHub auto-creates a
+referenced environment with no rules, and the jobs keep reading the repository-wide
+secrets. Step 1 must then EDIT those auto-created environments to set their
+deployment policies before any secret goes in. Deleting the repository copies before
+step 4 breaks the scheduled workflows.
 
 ### Residual risk
 
 A workflow pushed to any branch can still publish and sign a GHCR image with
-`GITHUB_TOKEN`; environments do not cover it. It is outside #510 and tracked
-separately. Until then, `gh attestation verify` proves where an image was built, not
+`GITHUB_TOKEN`; environments do not cover it. It is outside #510; tracked in
+[#520](https://github.com/agigante80/Actual-sync/issues/520). Until then, `gh attestation verify` proves where an image was built, not
 that the build was authorised; see
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
 
