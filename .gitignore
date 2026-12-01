@@ -73,13 +73,12 @@ yarn-error.log*
 
 # Private journal (local thinking notes, never committed)
 .private-journal/
-# --- AI assistant files (local only, never published) ---
+# --- AI assistant files (local only; AGENTS.md is the exception and is tracked) ---
 # Anchored entries (/NAME) are root-only on purpose: a nested AGENTS.md or
 # CLAUDE.md can belong to the project's own content and must stay tracked.
 .claude/
 /CLAUDE.md
 /CLAUDE.local.md
-/AGENTS.md
 /GEMINI.md
 .gemini/
 .codex/

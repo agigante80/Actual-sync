@@ -100,6 +100,10 @@ scripts/retargetRetest.js
 # write time. Lives in scripts/ so it stays tracked while .claude/ is not; it has no
 # job inside the image.
 scripts/no-host-paths.sh
+# CI-only: the CodeRabbit config checker and the applied check (#508). They need jq, PyYAML
+# and gh, none of which the image carries.
+scripts/check-coderabbit-config.sh
+scripts/check-coderabbit-applied.sh
 
 # Backup files
 *.backup

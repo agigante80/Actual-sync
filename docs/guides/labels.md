@@ -50,3 +50,4 @@ It matches the areas dropdown in the issue templates; change both together.
 | Label | Effect |
 |---|---|
 | `critical` | Adds the security lens and puts the critic in maximum scrutiny |
+| `release` | Release pull request (`development` into `main`), skipped by the CodeRabbit auto review. Create it as a draft with the label, then `gh pr ready development` |

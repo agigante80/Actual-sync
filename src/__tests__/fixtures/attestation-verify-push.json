@@ -1,0 +1,62 @@
+[
+  {
+    "verificationResult": {
+      "signature": {
+        "certificate": {
+          "certificateIssuer": "CN=sigstore-intermediate,O=sigstore.dev",
+          "subjectAlternativeName": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "githubWorkflowTrigger": "push",
+          "githubWorkflowSHA": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "githubWorkflowName": "CI/CD Pipeline",
+          "githubWorkflowRepository": "agigante80/Actual-sync",
+          "githubWorkflowRef": "refs/tags/v1.25.3",
+          "buildSignerURI": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "buildSignerDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "runnerEnvironment": "github-hosted",
+          "sourceRepositoryURI": "https://github.com/agigante80/Actual-sync",
+          "sourceRepositoryDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "sourceRepositoryRef": "refs/tags/v1.25.3",
+          "sourceRepositoryIdentifier": "1111892429",
+          "sourceRepositoryOwnerURI": "https://github.com/agigante80",
+          "sourceRepositoryOwnerIdentifier": "6804522",
+          "buildConfigURI": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "buildConfigDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "buildTrigger": "push",
+          "runInvocationURI": "https://github.com/agigante80/Actual-sync/actions/runs/46564437333/attempts/1",
+          "sourceRepositoryVisibilityAtSigning": "public"
+        }
+      }
+    }
+  },
+  {
+    "verificationResult": {
+      "signature": {
+        "certificate": {
+          "certificateIssuer": "CN=sigstore-intermediate,O=sigstore.dev",
+          "subjectAlternativeName": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "issuer": "https://token.actions.githubusercontent.com",
+          "githubWorkflowTrigger": "push",
+          "githubWorkflowSHA": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "githubWorkflowName": "CI/CD Pipeline",
+          "githubWorkflowRepository": "agigante80/Actual-sync",
+          "githubWorkflowRef": "refs/tags/v1.25.3",
+          "buildSignerURI": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "buildSignerDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "runnerEnvironment": "github-hosted",
+          "sourceRepositoryURI": "https://github.com/agigante80/Actual-sync",
+          "sourceRepositoryDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "sourceRepositoryRef": "refs/tags/v1.25.3",
+          "sourceRepositoryIdentifier": "1111892429",
+          "sourceRepositoryOwnerURI": "https://github.com/agigante80",
+          "sourceRepositoryOwnerIdentifier": "6804522",
+          "buildConfigURI": "https://github.com/agigante80/Actual-sync/.github/workflows/ci-cd.yml@refs/tags/v1.25.3",
+          "buildConfigDigest": "78321b243e22792400dcac1434fc98f2efc438d5",
+          "buildTrigger": "push",
+          "runInvocationURI": "https://github.com/agigante80/Actual-sync/actions/runs/46564437333/attempts/1",
+          "sourceRepositoryVisibilityAtSigning": "public"
+        }
+      }
+    }
+  }
+]

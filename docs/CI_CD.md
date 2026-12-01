@@ -75,6 +75,7 @@ The pipeline runs automatically on:
 - **Pull requests**: Testing and validation only (no publishing)
 - **Git tags (v*)**: Full pipeline with Docker publish for the version tag (the release itself is created by the Auto Release workflow, which also pushes the tag)
 - **Manual dispatch**: Configurable workflow with custom options
+- **CodeRabbit config check** (`coderabbit-config.yml`): push and pull request on `development` and `main`, only when `.coderabbit.yaml`, its checker or the workflow changes (see [CodeRabbit config check](#coderabbit-config-check))
 
 **Docs-only changes are skipped.** Pushes/PRs that touch only `**/*.md`, `docs/**`, or `LICENSE` do not trigger the pipeline (`paths-ignore`), so documentation edits don't run builds/tests/publish — and a docs-only push to `main` does not fire the Auto Release.
 
@@ -370,7 +371,9 @@ throttle), all against fixture states under
 SBOM and max-detail SLSA provenance, which it stores as attestation manifests
 next to the image index in both registries. Two `actions/attest-build-provenance`
 steps then sign a GitHub artifact attestation for the pushed digest, one per
-registry, which `gh attestation verify` checks against GitHub's trust root. On a
+registry, which `gh attestation verify` checks against GitHub's trust root
+(the documented command also pins the signer ref and a push build, see
+[Residual risk](#residual-risk)). On a
 `v*` tag the job also pulls the SBOM back out of the registry, one file per
 platform, and uploads it to the release that `auto-release.yml` created right
 after pushing the tag (the upload runs after a multi-minute build, so the
@@ -519,6 +522,17 @@ bash scripts/check-action-pins.sh
 ```
 
 Pin to the commit, not to the annotated tag object's own SHA (step 2 matters).
+
+### CodeRabbit config check
+
+The CodeRabbit pull request app is an advisory outside reviewer (#508). `.coderabbit.yaml` pins every feature that could push, approve, request changes or fail a status. `.github/workflows/coderabbit-config.yml` runs `bash scripts/check-coderabbit-config.sh --branch development` on pushes and pull requests to `development` and `main` that touch `.coderabbit.yaml`, the checker or the workflow itself. Exit 1 (a pin is loosened) and exit 2 (the checker cannot answer: missing file, missing `jq` or PyYAML, `cannot parse`) both fail the job. It has no secrets and `contents: read` only.
+
+- **Never a required check.** It is path-filtered, so a pull request that skips it would wait forever. The app's own status is never required either.
+- **The checker is a tripwire, not proof.** The job runs the pull request's own copy of the checker, so a pull request that edits both the config and the checker can turn it green. Review checker diffs by hand. Treat `AGENTS.md` and any other guideline file the app reads the same way: a pull request that edits one can steer the app's review of that same pull request, so review the diff by hand and discount the bot's review of that pull request.
+- **Release pull requests** (`development` into `main`) are skipped by the `release` label (`reviews.auto_review.labels: ["!release"]`), never by title. Create them as a draft with the label, then mark them ready: `gh pr create --draft --base main --head development --label release ...` and `gh pr ready development`.
+- **The app reads `.coderabbit.yaml` from the pull request head**, not from the base branch. A pull request that loosens the file runs all of its own reviews, and every command sent to the app on it, with the loosened config. This is wider than the one-review `@coderabbitai review --with-config` gap.
+- `scripts/check-coderabbit-applied.sh --pr <N>` checks, after the first review of a pull request, that the app applied the file. It does not prove the pins on a pull request that touches `.coderabbit.yaml`: it exits 0 when the app applied the (loosened) file.
+- **Rule:** never invoke a finishing touch or any write command (`@coderabbitai` autofix, docstrings, unit tests, resolve or approve) on a pull request that touches `.coderabbit.yaml` or whose `coderabbit-config` check fails.
 
 ### Release (separate workflow)
 
@@ -1363,10 +1377,50 @@ step 4 breaks the scheduled workflows.
 ### Residual risk
 
 A workflow pushed to any branch can still publish and sign a GHCR image with
-`GITHUB_TOKEN`; environments do not cover it. It is outside #510; tracked in
-[#520](https://github.com/agigante80/Actual-sync/issues/520). Until then, `gh attestation verify` proves where an image was built, not
-that the build was authorised; see
+`GITHUB_TOKEN`; environments do not cover it. #520 tightens the consumer side: the
+documented `gh attestation verify` command pins the `ci-cd.yml` signer at
+`refs/heads/main` or a `refs/tags/v<semver>` tag and requires a push build
+([Verifying the image](DOCKER_DEPLOYMENT.md#verifying-the-image)). Provenance still
+shows where an image was built, not that the build was authorised; see
 [SECURITY_AND_PRIVACY.md](SECURITY_AND_PRIVACY.md#image-provenance-and-sbom-252).
+
+**Until the maintainer steps below are applied, a write identity can still push
+`main` or a `v*` tag and obtain an attestation that passes the documented command.**
+
+Maintainer steps (not done by code; the ticket stays open until they are confirmed
+or refused with what stays open):
+
+1. Add a `v*` tag ruleset that restricts creation, update and deletion, with bypass
+   limited to the admin role and the release GitHub App, and protect `main` (the
+   ruleset step in [#508](https://github.com/agigante80/Actual-sync/issues/508)).
+2. Delete the repository-level `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY` once the
+   environment copies exist ([#510](https://github.com/agigante80/Actual-sync/issues/510),
+   steps above). Until then an old-tag manual run can still reach a Docker Hub login.
+3. Check the deployment branch policies from #510: `release` lists branch `main`,
+   branch `development` and tag `v*`; `release-app` lists branch `main` only.
+4. Decide the old-tag re-run route. Tags v1.22.0 to v1.25.2 still interpolate the
+   `docker_tag_suffix` input inline next to a `type=gha` cached build, and a re-run of
+   an old push run uses that tag's own workflow file. A dispatch can poison that tag's
+   build cache, and a re-run of its push run then signs the poisoned image with a push
+   trigger and the tag signer, which the documented command accepts.
+   [#524](https://github.com/agigante80/Actual-sync/issues/524) changes new builds
+   only. Re-run windows are 30 days from the run: v1.22.1 closes about 2026-12-02,
+   v1.23.0 to v1.25.1 about 2026-12-04, v1.25.2 about 2026-12-31 (v1.22.0 is closed).
+   Either delete those push runs with `gh run delete` (needs an identity with write
+   access: the maintainer or the release App; v1.25.2 is run 46559992617) or accept the
+   windows. Purging the cache does not close the route. This choice is the maintainer's
+   and does not depend on any code change.
+
+Remaining risk, stated on purpose:
+
+- Attestations issued before the pinned command was documented stay valid indefinitely
+  (`gh attestation verify` has no not-before filter). Only consumers pinning a
+  known-good digest are protected against them.
+- Provenance does not show that an image is current: a write identity can re-point
+  `:latest` to an older, validly attested release. Only a digest published in the
+  release notes protects against that.
+- The build cache is not covered by provenance until #524 ships (and, for old tags, as
+  in step 4).
 
 ## Troubleshooting
 
@@ -1610,14 +1664,9 @@ docker-publish:
 3. Docker publish must succeed
 4. Security scan must succeed
 
-**Create release manually**:
-```bash
-# On main branch
-git tag v1.0.0
-git push origin v1.0.0
-
-# Watch Actions tab for release job
-```
+**Do not tag by hand**: Auto Release tags and creates the release once CI on
+main is green (see [Automated releases](VERSIONING.md#automated-releases)).
+Watch the Actions tab for the Auto Release run.
 
 ---
 
@@ -1844,11 +1893,9 @@ Add to workflow:
 
 ### Version Control
 
-1. **Tag releases properly**:
-   ```bash
-   git tag -a v1.0.0 -m "Release version 1.0.0"
-   git push origin v1.0.0
-   ```
+1. **Do not tag by hand**: Auto Release tags once CI on main is green (see
+   [Automated releases](VERSIONING.md#automated-releases)). Read-only
+   commands such as `git tag -l` are fine.
 
 2. **Use semantic versioning**: `MAJOR.MINOR.PATCH`
    - MAJOR: Breaking changes
