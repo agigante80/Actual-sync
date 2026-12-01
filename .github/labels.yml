@@ -100,3 +100,6 @@
 - name: critical
   color: "b60205"
   description: Adds the security lens and maximum critic scrutiny
+- name: release
+  color: "0e8a16"
+  description: Release pull request, skipped by the CodeRabbit auto review

@@ -232,7 +232,7 @@ The system automatically retries on:
 
 ## 🤝 Contributing
 
-See [../CLAUDE.md](../CLAUDE.md) for contribution guidelines and development workflows.
+See [../AGENTS.md](../AGENTS.md) for contribution guidelines and development workflows.
 
 ---
 

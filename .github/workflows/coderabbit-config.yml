@@ -1,0 +1,45 @@
+name: CodeRabbit config
+
+# Fails when a pin in .coderabbit.yaml is loosened or removed (#508). The checker is a
+# tripwire, not proof: this job runs the pull request's own copy of the checker, so a
+# change to the checker is reviewed by hand. Never a required check: a path-filtered
+# check cannot be required (a pull request that skips it would wait forever).
+
+on:
+  push:
+    branches: [development, main]
+    paths:
+      - '.coderabbit.yaml'
+      - 'scripts/check-coderabbit-config.sh'
+      - '.github/workflows/coderabbit-config.yml'
+  pull_request:
+    branches: [development, main]
+    paths:
+      - '.coderabbit.yaml'
+      - 'scripts/check-coderabbit-config.sh'
+      - '.github/workflows/coderabbit-config.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The checker needs PyYAML. The runner image may not carry it and its system Python
+      # is externally managed, so use the distribution package, never a bare pip install.
+      - name: Ensure PyYAML
+        run: python3 -c "import yaml" 2>/dev/null || { sudo apt-get update && sudo apt-get install -y python3-yaml; }
+
+      - name: Ensure jq
+        run: command -v jq && jq --version
+
+      # Exit 1 (a pin is loosened) and exit 2 (cannot answer) both fail the job.
+      - name: Check .coderabbit.yaml pins
+        run: bash scripts/check-coderabbit-config.sh --branch development
