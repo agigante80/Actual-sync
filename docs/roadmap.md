@@ -115,3 +115,5 @@ The post-sync loan split (#256) was closed as out of scope on 2026-10-27. It wou
 with the lender's numbers, which is not actual-sync's job, and a manual split costs minutes a
 month. If it comes back, it is a standalone script outside this repo; native support is tracked
 upstream in actualbudget/actual#4201.
+
+Test line for #508 decline check, this PR is closed unmerged.
