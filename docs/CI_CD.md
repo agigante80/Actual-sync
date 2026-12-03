@@ -580,7 +580,7 @@ commit that already carries a released `v*` tag, to avoid a release loop. A
 command that finishes it.
 
 **Steps**:
-1. Generate a GitHub App token (`APP_ID` / `APP_PRIVATE_KEY` secrets).
+1. Generate a GitHub App token (`APP_CLIENT_ID` variable, `APP_PRIVATE_KEY` secret).
 2. Check out the exact validated commit (`workflow_run.head_sha`).
 3. `npm run version:bump -- patch` (updates `VERSION`, `package.json`, `package-lock.json`).
 4. Commit, tag `vX.Y.Z`, push commit + tag to `main` in one atomic push. The checkout keeps no credentials (`persist-credentials: false`); only this push step gets the App token.
@@ -836,7 +836,7 @@ outlive the App token's 60-minute lifetime.
 | Name | Where it lives | Kind | Description |
 |------|----------------|------|-------------|
 | `DOCKERHUB_USER` | Repository secret | Identifier | Docker Hub username; also builds the image name |
-| `APP_ID` | Repository secret | Identifier | ID of the project GitHub App |
+| `APP_CLIENT_ID` | Repository variable | Identifier | Client ID of the project GitHub App (public; `create-github-app-token` deprecated `app-id`, #542) |
 | `DOCKERHUB_TOKEN` | Environment `release` | Credential | Docker Hub personal access token |
 | `APP_PRIVATE_KEY` | Environment `release-app` | Credential | Private key of the project GitHub App |
 
@@ -1323,7 +1323,7 @@ by a workflow on any branch that is pushed.
 | `release` | branch `main`, branch `development`, tag `v*` | `DOCKERHUB_TOKEN` | `docker-publish`, `docker-hub-description` (`ci-cd.yml`) |
 | `release-app` | branch `main` | `APP_PRIVATE_KEY` | `auto-release`, `release-train`, `retarget`, `push` (`metrics-badges.yml`) |
 
-`APP_ID` and `DOCKERHUB_USER` are identifiers and stay repository-wide. Neither
+`APP_CLIENT_ID` (a variable) and `DOCKERHUB_USER` are identifiers and stay repository-wide. Neither
 environment has required reviewers, a wait timer or prevent-self-review: the jobs run
 unattended and there is one maintainer, so the controls are the deployment policies
 and the rulesets. `src/__tests__/workflowEnvironments.test.js` fails when a job that

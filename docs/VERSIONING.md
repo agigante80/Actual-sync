@@ -90,8 +90,8 @@ head already carries a `v*` tag that has a GitHub Release, so it releases once
 and stops. A `v*` tag with no GitHub Release fails the run with the command that
 creates the missing release.
 
-**Authentication:** the workflow uses a **GitHub App token** (`APP_ID` /
-`APP_PRIVATE_KEY` secrets). The default `GITHUB_TOKEN` is intentionally not used —
+**Authentication:** the workflow uses a **GitHub App token** (`APP_CLIENT_ID` variable /
+`APP_PRIVATE_KEY` secret). The default `GITHUB_TOKEN` is intentionally not used —
 tags it pushes do not trigger downstream workflows, so the new `v*` tag would not
 trigger the tag-based Docker publish.
 
