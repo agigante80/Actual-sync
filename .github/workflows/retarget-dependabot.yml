@@ -18,7 +18,7 @@ name: Retarget Dependabot PRs
 # way and changed, because it cannot get the token it needs.
 #
 # A Dependabot-initiated run gets a read-only GITHUB_TOKEN and no access to
-# Actions secrets, so `secrets.APP_ID` would resolve empty and the App token
+# Actions secrets, so `secrets.APP_PRIVATE_KEY` would resolve empty and the App token
 # step would fail — on exactly the PRs this exists for. GitHub's own docs are
 # self-contradictory about whether `pull_request_target` is included: it is
 # absent from the read-only event list, but the separate `pull_request_target`
@@ -73,7 +73,7 @@ jobs:
         id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
-          app-id: ${{ secrets.APP_ID }}
+          client-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Retarget any Dependabot PR sitting on main
