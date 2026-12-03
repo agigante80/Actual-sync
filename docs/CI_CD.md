@@ -1425,32 +1425,29 @@ fails closed, but "`latest` always has a tag-ref signer" does not hold until
 that window ends. Only a check on the trigger of the signing run (push, not
 dispatch) excludes the dispatch route; that belongs to #520.
 
-**Until the maintainer steps below are applied, a write identity can still push
-`main` or a `v*` tag and obtain an attestation that passes the documented command.**
+Maintainer steps (not done by code), all settled by 2026-12-03:
 
-Maintainer steps (not done by code; the ticket stays open until they are confirmed
-or refused with what stays open):
-
-1. Add a `v*` tag ruleset that restricts creation, update and deletion, with bypass
-   limited to the admin role and the release GitHub App, and protect `main` (the
-   ruleset step in [#508](https://github.com/agigante80/Actual-sync/issues/508)).
-2. Delete the repository-level `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY` once the
-   environment copies exist ([#510](https://github.com/agigante80/Actual-sync/issues/510),
-   steps above). Until then an old-tag manual run can still reach a Docker Hub login.
-3. Check the deployment branch policies from #510: `release` lists branch `main`,
-   branch `development` and tag `v*`; `release-app` lists branch `main` only.
-4. Decide the old-tag re-run route. Tags v1.22.0 to v1.25.2 still interpolate the
-   `docker_tag_suffix` input inline next to a `type=gha` cached build, and a re-run of
-   an old push run uses that tag's own workflow file. A dispatch can poison that tag's
-   build cache, and a re-run of its push run then signs the poisoned image with a push
-   trigger and the tag signer, which the documented command accepts.
+1. Done 2026-12-02: `v*` tag ruleset 28590359 restricts creation, update and deletion,
+   with bypass limited to the admin role and the release GitHub App; ruleset 28590361
+   protects `main` and `development` (the ruleset step in
+   [#508](https://github.com/agigante80/Actual-sync/issues/508)).
+2. Done 2026-12-02: the repository-level `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY` are
+   deleted; only the environment copies remain
+   ([#510](https://github.com/agigante80/Actual-sync/issues/510), steps above).
+3. Checked 2026-12-02: `release` lists branch `main`, branch `development` and tag
+   `v*`; `release-app` lists branch `main` only.
+4. Accepted by the maintainer 2026-12-03: the old-tag re-run windows. Tags v1.22.0 to
+   v1.25.2 still interpolate the `docker_tag_suffix` input inline next to a `type=gha`
+   cached build, and a re-run of an old push run uses that tag's own workflow file, so
+   a poisoned cache could be signed with a push trigger and the tag signer.
    [#524](https://github.com/agigante80/Actual-sync/issues/524) changes new builds
-   only. Re-run windows are 30 days from the run: v1.22.1 closes about 2026-12-02,
-   v1.23.0 to v1.25.1 about 2026-12-04, v1.25.2 about 2026-12-31 (v1.22.0 is closed).
-   Either delete those push runs with `gh run delete` (needs an identity with write
-   access: the maintainer or the release App; v1.25.2 is run 46559992617) or accept the
-   windows. Purging the cache does not close the route. This choice is the maintainer's
-   and does not depend on any code change.
+   only. Re-run windows are 30 days from the run: v1.23.0 to v1.25.1 close about
+   2026-12-04, v1.25.2 (run 46559992617) about 2026-12-31. The runs are not deleted:
+   a dispatch or re-run needs an identity with write access to Actions (the
+   maintainer or the release App, whose token only `main` workflows mint), so the
+   route stays open only to an identity that could already push a release. To close
+   it early, delete those push runs with `gh run delete`. Purging the cache does not
+   close it.
 
 Remaining risk, stated on purpose:
 
@@ -1460,8 +1457,8 @@ Remaining risk, stated on purpose:
 - Provenance does not show that an image is current: a write identity can re-point
   `:latest` to an older, validly attested release. Only a digest published in the
   release notes protects against that.
-- The build cache is not covered by provenance until #524 ships (and, for old tags, as
-  in step 4).
+- The build cache is not covered by provenance for builds before #524 (v1.25.3 and
+  earlier), and for old tags until their re-run windows close (step 4).
 
 ## Troubleshooting
 
