@@ -1,6 +1,6 @@
 {
   "name": "actual-sync",
-  "version": "1.25.4",
+  "version": "1.25.5",
   "description": "Automated bank synchronization service for Actual Budget",
   "main": "index.js",
   "scripts": {
@@ -78,7 +78,7 @@
     "url": ""
   },
   "dependencies": {
-    "@actual-app/api": "^26.11.0",
+    "@actual-app/api": "^26.12.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "better-sqlite3": "^13.2.0",
