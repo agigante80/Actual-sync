@@ -1,0 +1,10 @@
+# Architecture
+
+Architecture decision records (ADRs) for this repository live in this folder. A new ADR starts as
+`proposed`; an `accepted` ADR is never edited, only superseded by a later one.
+
+## ADR index
+
+| ADR | Title | Status | Decision (one line) |
+|---|---|---|---|
+| [0001](0001-keep-main-as-default-branch.md) | Keep `main` as the default branch; work lands on `development` by pull request | accepted | Keep `main` as default; feature PRs into `development`, `development` to `main` only by release PRs and the App dependency train |

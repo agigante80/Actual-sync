@@ -365,7 +365,7 @@ why the third-party actions in the workflow are pinned to commit SHAs
 control against a substituted or re-tagged image, not as a review of the code.
 
 **Build cache (#524):** for tags whose commit carries the #524 change (first
-covered version: to be filled in at release), the `X.Y.Z` and `latest`
+covered version: v1.25.4), the `X.Y.Z` and `latest`
 attestations come from uncached `v*` tag builds, and `main` builds publish only
 the `main` tag. `main` and `development` builds still use the shared cache.
 Tags `v1.25.3` and earlier keep the old workflow (a dispatch or re-run uses the
