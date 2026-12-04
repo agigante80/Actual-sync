@@ -32,6 +32,23 @@ function currentCorrelationId() {
     return correlationScope.getStore() || null;
 }
 
+/**
+ * File-name generator for rotating-file-stream v4: one argument, null for the
+ * live file, { time, index } for a rotated one. v4 rejects a generator that
+ * returns the same name for distinct rotations, and the logger catching that
+ * error would silently turn file logging off. So the first index of a day
+ * (1 when `size` is set, else 0, as v4 counts) keeps the v3 name
+ * `<service>-YYYY-MM-DD.log`; a later rotation the same day gets `-<index>`. (#541)
+ */
+function logFileNameGenerator(serviceName, firstIndex) {
+    return (rotation) => {
+        if (!rotation) return `${serviceName}.log`;
+        const date = rotation.time.toISOString().split('T')[0];
+        const suffix = rotation.index === firstIndex ? '' : `-${rotation.index}`;
+        return `${serviceName}-${date}${suffix}.log`;
+    };
+}
+
 // Log dir owner-only, log files owner read/write (D10, #446).
 const LOG_DIR_MODE = 0o700;
 const LOG_FILE_MODE = 0o600;
@@ -256,11 +273,7 @@ class Logger {
                 }
                 
                 this.rotatingStream = createStream(
-                    (time, index) => {
-                        if (!time) return `${this.serviceName}.log`;
-                        const date = time.toISOString().split('T')[0];
-                        return `${this.serviceName}-${date}.log`;
-                    },
+                    logFileNameGenerator(this.serviceName, streamOptions.size ? 1 : 0),
                     streamOptions
                 );
                 console.log(`✅ Rotating log stream enabled: ${this.logDir}/${this.serviceName}-*.log`);
@@ -940,5 +953,6 @@ module.exports = {
     currentCorrelationId,
     escapeControlChars,
     LOG_LEVELS,
-    LEVEL_NAMES
+    LEVEL_NAMES,
+    logFileNameGenerator
 };

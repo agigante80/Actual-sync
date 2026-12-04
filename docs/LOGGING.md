@@ -391,7 +391,7 @@ Automatic file rotation, daily or by size (whichever comes first), with compress
 }
 ```
 
-Files: `actual-sync.log`, `actual-sync-2025-12-08.log.gz`, etc. The daily `interval` matters on low-volume deployments: without it, a quiet server never reaches `maxSize`, so a single file grows for months and `maxFiles` retention never applies.
+Files: the live `actual-sync.log`, and rotated `actual-sync-2025-12-08.log`, `actual-sync-2025-12-08-2.log` (a second rotation the same day), etc. With `compress: "gzip"` a rotated file is gzipped in place and keeps its `.log` name; read it with `zcat`. The library also keeps a history file, `actual-sync.log.txt`, listing the rotated files it tracks for `maxFiles`. The daily `interval` matters on low-volume deployments: without it, a quiet server never reaches `maxSize`, so a single file grows for months and `maxFiles` retention never applies.
 
 ---
 
