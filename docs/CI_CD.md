@@ -1425,12 +1425,16 @@ fails closed, but "`latest` always has a tag-ref signer" does not hold until
 that window ends. Only a check on the trigger of the signing run (push, not
 dispatch) excludes the dispatch route; that belongs to #520.
 
-Maintainer steps (not done by code), all settled by 2026-12-03:
+Maintainer steps (not done by code), all settled by 2026-12-04:
 
 1. Done 2026-12-02: `v*` tag ruleset 28590359 restricts creation, update and deletion,
    with bypass limited to the admin role and the release GitHub App; ruleset 28590361
    protects `main` and `development` (the ruleset step in
-   [#508](https://github.com/agigante80/Actual-sync/issues/508)).
+   [#508](https://github.com/agigante80/Actual-sync/issues/508)). Added 2026-12-04:
+   ruleset 28711343 "Never delete main or development" holds only the deletion rule,
+   with no bypass actors, because the admin bypass in 28590361 let "Automatically delete
+   head branches" delete `development` when release PR #547 merged. With it in place
+   that setting is on again (ADR 0002).
 2. Done 2026-12-02: the repository-level `DOCKERHUB_TOKEN` and `APP_PRIVATE_KEY` are
    deleted; only the environment copies remain
    ([#510](https://github.com/agigante80/Actual-sync/issues/510), steps above).
