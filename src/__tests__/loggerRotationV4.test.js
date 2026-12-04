@@ -117,7 +117,9 @@ describe('Logger on real rotating-file-stream v4 (#541)', () => {
             logger.info(line);
             await new Promise((r) => stream.write('', r));
             const done = waitEvent(stream, 'rotated');
-            stream.rotate();
+            // Await rotate(): v4 emits `rotated` before reopening the live file,
+            // so a write in between would hit a null handle.
+            await stream.rotate();
             const [file] = await done;
             rotated.push(path.basename(file));
         }
