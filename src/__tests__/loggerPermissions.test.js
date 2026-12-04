@@ -13,10 +13,6 @@ describePosix('Logger file permissions (#446)', () => {
     let Logger;
 
     const mode = (p) => fs.statSync(p).mode & 0o777;
-    const flush = (logger) => new Promise((resolve) => {
-        if (logger.rotatingStream) logger.rotatingStream.end(() => setTimeout(resolve, 50));
-        else resolve();
-    });
 
     beforeEach(() => {
         tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'logperm-'));
@@ -32,11 +28,20 @@ describePosix('Logger file permissions (#446)', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    test('creates a new dir 0700 and rotating file 0600', async () => {
+    test('creates a new dir 0700 and rotating file 0600', () => {
+        // Runs in a child Node process: under Jest, Node's fs errors fail
+        // `instanceof Error` (another realm), so rotating-file-stream v4 treats
+        // the ENOENT of the not-yet-created live file as fatal and never opens
+        // it. A plain Node process is the production path. (#541)
         const dir = path.join(tmpDir, 'new');
-        const logger = new Logger({ logDir: dir, rotation: { enabled: true, maxSize: '10M', maxFiles: 5 } });
-        logger.info('hello');
-        await flush(logger);
+        const script = `
+            const { Logger } = require(${JSON.stringify(require.resolve('../lib/logger'))});
+            console.log = () => {};
+            const logger = new Logger({ logDir: process.argv[1], rotation: { enabled: true, maxSize: '10M', maxFiles: 5 } });
+            logger.info('hello');
+            logger.rotatingStream.end();
+        `;
+        require('child_process').execFileSync(process.execPath, ['-e', script, dir], { stdio: 'pipe', timeout: 20000 });
         expect(mode(dir)).toBe(0o700);
         const files = fs.readdirSync(dir).filter((f) => f.endsWith('.log'));
         expect(files.length).toBeGreaterThan(0);

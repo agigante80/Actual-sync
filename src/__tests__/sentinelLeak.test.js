@@ -89,7 +89,18 @@ describe('sentinel values stay out of every sink (#450)', () => {
         // Reach the rotating stream so the rotated gzip can be read cheaply.
         jest.doMock('rotating-file-stream', () => {
             const actual = jest.requireActual('rotating-file-stream');
-            return { ...actual, createStream: (...a) => { const s = actual.createStream(...a); streams.push(s); return s; } };
+            // Under Jest, errors thrown by Node's fs fail `instanceof Error` (they come
+            // from another realm), so rotating-file-stream v4 treats the ENOENT of a
+            // missing live file, and of the missing history file `<live>.txt` on the
+            // first rotation, as fatal. Production runs in one realm and is unaffected.
+            // Creating both empty files first sidesteps it. (#541)
+            return { ...actual, createStream: (generator, options) => {
+                fs.mkdirSync(options.path, { recursive: true });
+                for (const name of [generator(null), `${generator(null)}.txt`]) {
+                    fs.closeSync(fs.openSync(path.join(options.path, name), 'a', options.mode));
+                }
+                const s = actual.createStream(generator, options); streams.push(s); return s;
+            } };
         });
 
         // Every outgoing notification: record it, answer 500 with the sentinels in the body.
