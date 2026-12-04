@@ -8,3 +8,4 @@ Architecture decision records (ADRs) for this repository live in this folder. A 
 | ADR | Title | Status | Decision (one line) |
 |---|---|---|---|
 | [0001](0001-keep-main-as-default-branch.md) | Keep `main` as the default branch; work lands on `development` by pull request | accepted | Keep `main` as default; feature PRs into `development`, `development` to `main` only by release PRs and the App dependency train |
+| [0002](0002-keep-development-and-protect-branches-from-deletion.md) | Keep the `development` integration branch and protect `main` and `development` from deletion with a ruleset that has no bypass | accepted | Keep `development`; ruleset 28711343 blocks deletion of `main` and `development` with no bypass, so auto-delete stays on |
