@@ -101,12 +101,12 @@
     "node": ">=22.0.0"
   },
   "devDependencies": {
-    "@babel/parser": "7.29.15",
+    "@babel/parser": "7.29.17",
     "@sinonjs/fake-timers": "15.5.0",
     "@types/jest": "^30.0.0",
     "jest": "^30.5.2",
     "js-yaml": "^5.5.0",
-    "knip": "^6.49.0",
+    "knip": "^6.50.0",
     "puppeteer": "^25.19.0"
   }
 }
