@@ -116,7 +116,10 @@ function buildStartupRecord(config, logger, opts = {}) {
         dashboardBind: `${config.healthCheck?.host || '0.0.0.0'}:${config.healthCheck?.port || 3000}`,
         dashboardAuth: dashboard.auth?.type || 'none',
         tls: false, // the HTTP server is plain http; TLS is terminated by a proxy
-        timeouts: { phaseTimeoutSeconds: config.sync?.phaseTimeoutSeconds ?? DEFAULT_PHASE_TIMEOUT_SECONDS },
+        timeouts: {
+            phaseTimeoutSeconds: config.sync?.phaseTimeoutSeconds ?? DEFAULT_PHASE_TIMEOUT_SECONDS,
+            retryTimedOutAccounts: config.sync?.retryTimedOutAccounts ?? true // #577
+        },
         configSchemaVersion: CONFIG_SCHEMA_VERSION
     };
 }

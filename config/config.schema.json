@@ -197,6 +197,10 @@
                 "minimum": 30,
                 "maximum": 3600
               },
+              "retryTimedOutAccounts": {
+                "type": "boolean",
+                "description": "Retry once, at the end of the run, each account whose bank sync failed with TIMED_OUT, for this server (#577)"
+              },
               "maxRetries": {
                 "type": "integer",
                 "description": "Maximum number of retry attempts for this server",
@@ -272,6 +276,11 @@
           "minimum": 30,
           "maximum": 3600,
           "default": 300
+        },
+        "retryTimedOutAccounts": {
+          "type": "boolean",
+          "description": "Retry once, at the end of the run, each account whose bank sync failed with TIMED_OUT. The 60 second limit behind TIMED_OUT is inside @actual-app/api, so a retry is the only remedy (#577)",
+          "default": true
         },
         "maxRetries": {
           "type": "integer",

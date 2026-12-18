@@ -292,7 +292,7 @@ describe('runSyncBank bounds every Actual API call (#272)', () => {
 
     test('a timed-out runBankSync gets a drain before the next account, and a stuck one stops the loop (#284)', () => {
         expect(body[0]).toMatch(/if \(bankSyncError instanceof PhaseTimeoutError\) \{\s*sessionStuck = !\(await lateActualCalls\.drain\(phaseTimeoutMs\)\);/);
-        expect(body[0]).toMatch(/if \(sessionStuck\) \{[\s\S]*?\bbreak;/);
+        expect(body[0]).toMatch(/if \(outcome\.sessionStuck\) \{\s*for \(const skipped[\s\S]*?\bbreak;/);
     });
 
     test('a stuck bank sync skips the final file sync and the schedule alerts (#284)', () => {
@@ -305,7 +305,7 @@ describe('runSyncBank bounds every Actual API call (#272)', () => {
 
     test('a timed-out bank sync that finishes OK during the drain counts as succeeded (#284)', () => {
         expect(body[0]).toMatch(/bankCall\.then\(\(\) => \{ lateBankSync = 'ok'; \}/);
-        expect(body[0]).toMatch(/if \(!sessionStuck && lateBankSync === 'ok'\) \{\s*accountsSucceeded\+\+;/);
+        expect(body[0]).toMatch(/if \(!sessionStuck && lateBankSync === 'ok'\) \{\s*return \{ kind: 'synced', counts: null, late: true,/);
     });
 
     test('a sync that never opened the session does not shut it down', () => {

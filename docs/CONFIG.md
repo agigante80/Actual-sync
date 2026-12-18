@@ -147,11 +147,20 @@ Global synchronization behavior configuration. These settings apply to all serve
   - Range: 30-3600
   - A call that runs longer fails the sync with the phase named. The sync holds the queue up to one more timeout for the stuck call to finish. If it is still running, the next sync waits up to its own timeout, then fails with `ACTUAL_SESSION_BUSY` and stops waiting for that call, so later syncs proceed. When the stuck call does finish in time, a budget it left open is closed by Actual's own close-budget step when the next sync downloads or loads a budget
   - Limit: the Actual API cannot cancel a call. One that is still running after both waits is no longer tracked, so if it lands later it can close or disturb the following sync, which then fails and the one after recovers
-  - A bank sync that times out (60 seconds) is given one more timeout to finish before the next account starts; if it is still running, the remaining accounts are skipped and reported as failed, and the final file sync and schedule alerts are skipped (Actual's shutdown syncs before closing). A bank sync that finishes during that extra wait counts as succeeded
+  - A bank sync that times out (actual-sync's own 60 second limit) is given one more timeout to finish before the next account starts; if it is still running, the remaining accounts are skipped and reported as failed, and the final file sync and schedule alerts are skipped (Actual's shutdown syncs before closing). A bank sync that finishes during that extra wait counts as succeeded
   - A late call that finally finishes is logged with its phase and outcome
-  - Raise it for very large budgets on slow links; bank sync keeps its own 60 second limit per account
+  - Raise it for very large budgets on slow links. It does not change the bank sync limit: each account has 60 seconds, and for SimpleFIN (as for Pluggy, Akahu and Enable Banking) that limit is inside `@actual-app/api`, which reports SimpleFIN's as `TIMED_OUT` (see `retryTimedOutAccounts`)
   - Can be overridden per server
   - Example: `300` (5 minutes)
+
+- **retryTimedOutAccounts** (optional, boolean, default: true)
+  - Retries once, at the end of the run, each account whose bank sync failed with `TIMED_OUT`
+  - `TIMED_OUT` comes from `@actual-app/api`: its SimpleFIN request for one account gives up after 60 seconds, and that limit cannot be configured from actual-sync. A slow bridge usually answers in time on the second attempt, after the other accounts have synced
+  - Pluggy, Akahu and Enable Banking have the same 60 second limit inside `@actual-app/api`, but it reaches actual-sync as a plain network failure with no `TIMED_OUT` code, so those accounts are not retried
+  - One retry only, so a timed-out account usually adds up to 60 seconds to the run, or up to one more `phaseTimeoutSeconds` if the retry hangs past actual-sync's own limit. An account that recovers is reported as succeeded; one that times out again is reported as failed with "Operation timed out (TIMED_OUT)"
+  - Never retries other errors, and retries nothing once a bank sync is stuck in the session (see `phaseTimeoutSeconds`)
+  - `false` turns it off
+  - Can be overridden per server
 
 - **schedule** (optional, string, default: "03 03 */2 * *")
   - Cron expression for sync schedule
@@ -408,7 +417,7 @@ The system merges per-server and global settings using these rules:
 
 1. If a property is specified in `server.sync`, it takes precedence
 2. If a property is not specified in `server.sync`, the global `sync` value is used
-3. You can override any combination of `schedule`, `maxRetries`, `baseRetryDelayMs`, `phaseTimeoutSeconds` and `autoRetry` (one, several, or all five)
+3. You can override any combination of `schedule`, `maxRetries`, `baseRetryDelayMs`, `phaseTimeoutSeconds`, `retryTimedOutAccounts` and `autoRetry` (one, several, or all six)
 4. Zero values (e.g., `maxRetries: 0`) are treated as explicit values, not fallbacks
 
 **Example:**

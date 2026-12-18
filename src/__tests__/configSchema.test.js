@@ -81,6 +81,21 @@ describe('config schema reconciliation (#116)', () => {
         });
     });
 
+    describe('sync.retryTimedOutAccounts is described in the schema (#577)', () => {
+        test('a boolean validates globally and per server', () => {
+            const config = baseConfig();
+            config.sync = { ...config.sync, retryTimedOutAccounts: false };
+            config.servers[0].sync = { retryTimedOutAccounts: true };
+            expect(validates(config)).toBe(true);
+        });
+
+        test('a non-boolean is rejected', () => {
+            const config = baseConfig();
+            config.servers[0].sync = { retryTimedOutAccounts: 'yes' };
+            expect(validates(config)).toBe(false);
+        });
+    });
+
     describe('notifications.webhooks.telegram is described in the schema', () => {
         test('a valid telegram webhook entry validates', () => {
             const config = baseConfig({
