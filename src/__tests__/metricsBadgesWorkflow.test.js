@@ -22,8 +22,11 @@ const yaml = require('js-yaml');
 const FILE = path.join(__dirname, '..', '..', '.github', 'workflows', 'metrics-badges.yml');
 const read = () => fs.readFileSync(FILE, 'utf8');
 
-const CHECKOUT = 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1';
-const APP_TOKEN = 'actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510';
+// The push job may use only these actions. Matched by name, not by SHA: the
+// SHA pin and version comment are enforced for every workflow by
+// workflowPins.test.js, and a SHA here failed every Dependabot bump of the
+// action (#557, #568).
+const PUSH_USES_ALLOWLIST = ['actions/checkout', 'actions/create-github-app-token'];
 const GUARD_TERMS = [
     "github.event.workflow_run.conclusion == 'success'",
     "github.event.workflow_run.head_branch == 'main'",
@@ -120,11 +123,16 @@ function check(text) {
             const exprs = [...step.run.matchAll(/\$\{\{\s*([^}]*?)\s*\}\}/g)].map((m) => m[1]);
             problems.push(`job push: run: of step "${step.name}" contains \${{ ${exprs.join(', ') || '...'} }} (pass values through step env: and use shell variables)`);
         }
-        // uses: allowlist, pinned by SHA like every other workflow.
+        // uses: allowlist by action name, and the parsed ref must be a 40-hex
+        // commit SHA. The SHA check stays here, not only in workflowPins.test.js:
+        // those scanners read `uses:` lines, so a flow-mapping step such as
+        // `- {uses: actions/checkout@main}` would pass them (#573 review).
         if (step.uses) {
             const ref = String(step.uses);
-            if (!ref.startsWith(CHECKOUT) && !ref.startsWith(APP_TOKEN)) {
-                problems.push(`job push: uses ${ref} is outside the allowlist (actions/checkout, actions/create-github-app-token)`);
+            if (!PUSH_USES_ALLOWLIST.includes(u)) {
+                problems.push(`job push: uses ${ref} is outside the allowlist (${PUSH_USES_ALLOWLIST.join(', ')})`);
+            } else if (!/@[0-9a-f]{40}$/.test(ref)) {
+                problems.push(`job push: uses ${ref} is not pinned to a 40-hex commit SHA`);
             }
         }
     }
@@ -268,6 +276,15 @@ describe('metrics-badges.yml structure (#525)', () => {
         );
         expect(text).not.toBe(read());
         expect(check(text).some((p) => p.startsWith('job push:') && p.includes('actions/github-script'))).toBe(true);
+    });
+
+    it('fails when an allowlisted action in push is not pinned to a SHA, even as a flow mapping', () => {
+        const text = read().replace(
+            /(  push:\n(?:.*\n)*?    steps:\n)/,
+            "$1      - {name: Floating checkout, uses: 'actions/checkout@main'}\n"
+        );
+        expect(text).not.toBe(read());
+        expect(check(text)).toContain('job push: uses actions/checkout@main is not pinned to a 40-hex commit SHA');
     });
 
     it('fails when push gains setup-node or npm', () => {
