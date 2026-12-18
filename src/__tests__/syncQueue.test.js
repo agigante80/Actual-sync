@@ -297,7 +297,8 @@ describe('runSyncBank bounds every Actual API call (#272)', () => {
 
     test('a stuck bank sync skips the final file sync and the schedule alerts (#284)', () => {
         expect(body[0]).toMatch(/sessionStuckAfterLoop = true;\s*break;/);
-        const skip = body[0].indexOf('if (sessionStuckAfterLoop) {');
+        // The top-level check (8 spaces), not the one in the #577 retry loop.
+        const skip = body[0].indexOf('\n        if (sessionStuckAfterLoop) {');
         expect(skip).toBeGreaterThan(-1);
         expect(skip).toBeLessThan(body[0].lastIndexOf('await api.sync();'));
         expect(skip).toBeLessThan(body[0].indexOf('await maybeRunScheduleAlerts('));
