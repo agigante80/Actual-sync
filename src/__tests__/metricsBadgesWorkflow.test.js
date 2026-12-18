@@ -123,9 +123,17 @@ function check(text) {
             const exprs = [...step.run.matchAll(/\$\{\{\s*([^}]*?)\s*\}\}/g)].map((m) => m[1]);
             problems.push(`job push: run: of step "${step.name}" contains \${{ ${exprs.join(', ') || '...'} }} (pass values through step env: and use shell variables)`);
         }
-        // uses: allowlist by action name (pins are checked by workflowPins.test.js).
-        if (step.uses && !PUSH_USES_ALLOWLIST.includes(u)) {
-            problems.push(`job push: uses ${String(step.uses)} is outside the allowlist (${PUSH_USES_ALLOWLIST.join(', ')})`);
+        // uses: allowlist by action name, and the parsed ref must be a 40-hex
+        // commit SHA. The SHA check stays here, not only in workflowPins.test.js:
+        // those scanners read `uses:` lines, so a flow-mapping step such as
+        // `- {uses: actions/checkout@main}` would pass them (#573 review).
+        if (step.uses) {
+            const ref = String(step.uses);
+            if (!PUSH_USES_ALLOWLIST.includes(u)) {
+                problems.push(`job push: uses ${ref} is outside the allowlist (${PUSH_USES_ALLOWLIST.join(', ')})`);
+            } else if (!/@[0-9a-f]{40}$/.test(ref)) {
+                problems.push(`job push: uses ${ref} is not pinned to a 40-hex commit SHA`);
+            }
         }
     }
 
@@ -268,6 +276,15 @@ describe('metrics-badges.yml structure (#525)', () => {
         );
         expect(text).not.toBe(read());
         expect(check(text).some((p) => p.startsWith('job push:') && p.includes('actions/github-script'))).toBe(true);
+    });
+
+    it('fails when an allowlisted action in push is not pinned to a SHA, even as a flow mapping', () => {
+        const text = read().replace(
+            /(  push:\n(?:.*\n)*?    steps:\n)/,
+            "$1      - {name: Floating checkout, uses: 'actions/checkout@main'}\n"
+        );
+        expect(text).not.toBe(read());
+        expect(check(text)).toContain('job push: uses actions/checkout@main is not pinned to a 40-hex commit SHA');
     });
 
     it('fails when push gains setup-node or npm', () => {
