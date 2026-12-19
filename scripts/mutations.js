@@ -1075,16 +1075,16 @@ module.exports = [
         id: '284-stuck-loop-continues', ticket: '#284',
         desc: 'the account loop carries on after a bank sync that never settles',
         file: 'src/syncService.js',
-        anchor: '                if (sessionStuck) {',
-        mutant: '                if (false) {',
+        anchor: '                if (outcome.sessionStuck) {\n                    for (const skipped',
+        mutant: '                if (false) {\n                    for (const skipped',
         tests: 'syncQueue'
     },
     {
         id: '284-final-sync-overlaps', ticket: '#284',
         desc: 'a stuck bank sync no longer skips the final file sync and schedule alerts, so they overlap it',
         file: 'src/syncService.js',
-        anchor: '        if (sessionStuckAfterLoop) {',
-        mutant: '        if (false) {',
+        anchor: '\n        if (sessionStuckAfterLoop) {',
+        mutant: '\n        if (false) {',
         tests: 'syncQueue'
     },
     {
@@ -1096,12 +1096,55 @@ module.exports = [
         tests: 'syncQueue'
     },
     {
-        id: '284-late-success-double-counted', ticket: '#284',
-        desc: 'a bank sync that succeeds during the drain is counted succeeded and then also failed',
+        // Since #577 an outcome is recorded in one place (recordBankOutcome), so
+        // a late success can no longer be counted twice; the remaining risk is
+        // that it falls through to the failure path.
+        id: '284-late-success-falls-through', ticket: '#284',
+        desc: 'a bank sync that succeeds during the drain falls through and is classified as failed',
         file: 'src/syncService.js',
-        anchor: "                                accountName: account.name\n                            });\n                            continue;\n                        }\n                        // It finished during the drain and failed",
-        mutant: "                                accountName: account.name\n                            });\n                        }\n                        // It finished during the drain and failed",
+        anchor: "return { kind: 'synced', counts: null, late: true, sessionStuck, timer };",
+        mutant: 'void 0;',
         tests: 'syncLateBankSync'
+    },
+    {
+        id: '577-timeout-never-retried', ticket: '#577',
+        desc: 'a TIMED_OUT bank sync is reported failed without the one retry',
+        file: 'src/syncService.js',
+        anchor: "outcome.failureInfo.code === 'TIMED_OUT';",
+        mutant: "outcome.failureInfo.code === 'NEVER';",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-retry-decided-before-drain', ticket: '#577',
+        desc: 'the retry reads the pre-drain PHASE_TIMEOUT, so the real (late) TIMED_OUT is never retried',
+        file: 'src/syncService.js',
+        anchor: "failure = lateBankError;",
+        mutant: "failure = bankSyncError;",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-retried-account-double-counted', ticket: '#577',
+        desc: 'the first timeout is recorded before the retry, so a recovered account is also failed',
+        file: 'src/syncService.js',
+        anchor: "                const outcome = await attemptBankSync(account);\n                if (outcome.kind === 'failed') {",
+        mutant: "                recordBankOutcome(account, firstOutcome);\n                const outcome = await attemptBankSync(account);\n                if (outcome.kind === 'failed') {",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-retry-after-stuck', ticket: '#577',
+        desc: 'timed-out accounts are retried even though a bank sync is stuck in the session',
+        file: 'src/syncService.js',
+        anchor: "                if (sessionStuckAfterLoop) {\n                    recordBankOutcome(account, firstOutcome);",
+        mutant: "                if (false) {\n                    recordBankOutcome(account, firstOutcome);",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-stuck-retry-not-flagged', ticket: '#577',
+        desc: 'a retry that leaves the session stuck lets the final file sync and the other retries run',
+        file: 'src/syncService.js',
+        anchor: "                    serverLogger.error('A retried bank sync is still running; skipped the remaining retries');\n                    sessionStuckAfterLoop = true;",
+        mutant: "                    serverLogger.error('A retried bank sync is still running; skipped the remaining retries');",
+        tests: 'syncTimeoutRetry'
     },
     {
         id: '284-stuck-final-sync-runs', ticket: '#284',

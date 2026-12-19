@@ -55,7 +55,7 @@ describe('buildStartupRecord (#443)', () => {
             dashboardEnabled: true,
             dashboardAuth: 'basic',
             tls: false,
-            timeouts: { phaseTimeoutSeconds: 120 },
+            timeouts: { phaseTimeoutSeconds: 120, retryTimedOutAccounts: true },
             configSchemaVersion: CONFIG_SCHEMA_VERSION
         });
         expect(typeof r.actualApiVersion === 'string' || r.actualApiVersion === null).toBe(true);
@@ -121,6 +121,14 @@ describe('buildStartupRecord (#443)', () => {
         expect(buildStartupRecord(cfg, logger, {}).sinks).toContain('websocket');
         cfg.healthCheck.dashboard.enabled = false;
         expect(buildStartupRecord(cfg, logger, {}).sinks).toEqual(['console']);
+    });
+
+    test('retryTimedOutAccounts reports the global value, default true (#577)', () => {
+        const cfg = makeConfig();
+        cfg.sync.retryTimedOutAccounts = false;
+        expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.retryTimedOutAccounts).toBe(false);
+        delete cfg.sync;
+        expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.retryTimedOutAccounts).toBe(true);
     });
 
     test('UTC offset follows the configured timezone', () => {
