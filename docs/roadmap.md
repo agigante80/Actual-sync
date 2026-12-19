@@ -96,8 +96,8 @@ with it. Making it work for every ID (#409) was then closed as won't fix: the ap
 a non-root user with no capabilities, so a read-only root only adds `/tmp`.
 
 ## Phase: P6 v1.23 Sync activity
-state: planned
-plan:
+state: done
+plan: docs/plans/p6-v1-23-sync-activity.md
 
 Carry the transaction counts the new runBankSync result exposes into the run summary and the
 generic payload (#391), add the activity_only notification mode on top of them (#392, which depends on #391; #236, the
@@ -105,6 +105,22 @@ request both came from, is closed as superseded by them), and
 replace the vendored schedule expansion with getScheduleDates (#298). Waits for @actual-app/api
 26.11.0, expected in the first days of November 2026; the release train bumps the api on its own,
 and this phase opens once that bump lands on development.
+
+Outcome: done. Released as v1.23.0 on 2026-11-04. The run summary and generic payload carry the
+transaction counts (#391), `activity_only` is available (#392), and schedule expansion uses
+getScheduleDates (#298).
+
+## Phase: P7 v1.26 Quieter partial runs
+state: open
+plan: docs/plans/p7-v1-26-quieter-partial-runs.md
+
+An outside report (#565) showed a partial sync notifying on every run: some accounts fail every
+time, others time out on random runs. Reproduced on 2026-12-19 against a real Actual server 26.12.0.
+Retry a timed-out account once at the end of the run, and report TIMED_OUT as a timeout (#577).
+The 60 second limit is inside @actual-app/api, so a configurable actual-sync timeout would not help.
+Add `notifyOnPartial` (always / changed / never), so a standing partial notifies once and a
+recovery sends one close-out (#578). #577 comes first: it removes the rotating failures, which
+`changed` would otherwise report as a new set on every run.
 
 ## Phase: Backlog
 state: backlog
