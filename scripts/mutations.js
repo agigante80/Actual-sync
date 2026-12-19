@@ -1115,6 +1115,22 @@ module.exports = [
         tests: 'syncTimeoutRetry'
     },
     {
+        id: '578-delivered-failure-ignored', ticket: '#578',
+        desc: 'a delivered Sync Failed is not remembered, so the same partial after it stays silent',
+        file: 'src/services/notificationService.js',
+        anchor: "if (!bypassThresholds) this.lastDeliveredStatus[serverName] = status;",
+        mutant: "void 0;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-names-skipped', ticket: '#578',
+        desc: 'the close-out names every previously failed account, also one skipped in this run',
+        file: 'src/services/notificationService.js',
+        anchor: "const recovered = (previousFailed || []).filter(a => syncedIds.has(a.id));",
+        mutant: "const recovered = previousFailed || [];",
+        tests: 'notificationService'
+    },
+    {
         id: '578-changed-ignored', ticket: '#578',
         desc: 'notifyOnPartial changed never suppresses, so an unchanged partial repeats every run',
         file: 'src/services/notificationService.js',

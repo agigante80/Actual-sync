@@ -1708,7 +1708,8 @@ describe('NotificationService', () => {
     });
     const success = (previousRun, extra = {}) => ({
       status: 'success', serverName: 'main', accountsProcessed: 3, accountsFailed: 0,
-      succeededAccounts: ['Checking', 'Savings', 'Loan'], failedAccounts: [], previousRun, ...extra
+      succeededAccounts: ['Checking', 'Savings', 'Loan'], failedAccounts: [], previousRun,
+      accountResults: ['c', 'x', 'y'].map(id => ({ id, status: 'synced' })), ...extra
     });
     const prevPartial = (...accounts) => ({ status: 'partial', failedAccounts: accounts.map(a => ({ id: a.id, name: a.name })) });
 
@@ -1757,6 +1758,23 @@ describe('NotificationService', () => {
         expect(sent[0].payload.failedAccounts.map(a => a.id)).toEqual(['x']);
       });
 
+      test('after a delivered failure, the same partial is sent once again', async () => {
+        const { service, sent } = setup({ a: { notifyOnPartial: 'changed' }, global: { thresholds: { consecutiveFailures: 1, failureRate: 2 } } });
+        service.recordSyncResult('main', false);
+        await service.notifySync({ status: 'failure', serverName: 'main', error: 'down' });
+        await service.notifySync(partial([X], prevPartial(X)));
+        await service.notifySync(partial([X], prevPartial(X)));
+        expect(sent.map(m => m.payload.status)).toEqual(['failure', 'partial']);
+      });
+
+      test('a failure muted by thresholds does not count, so the repeat stays silent', async () => {
+        const { service, sent } = setup({ a: { notifyOnPartial: 'changed' }, global: { thresholds: { consecutiveFailures: 5, failureRate: 2 } } });
+        service.recordSyncResult('main', false);
+        await service.notifySync({ status: 'failure', serverName: 'main', error: 'down' });
+        await service.notifySync(partial([X], prevPartial(X)));
+        expect(sent).toEqual([]);
+      });
+
       test.each([
         ['no previous run', null],
         ['history unavailable', undefined],
@@ -1798,6 +1816,19 @@ describe('NotificationService', () => {
         await service.notifySync(success(prevPartial(X), { transactionsAdded: 4 }));
         expect(sent).toHaveLength(1);
         expect(sent[0].payload.message).toBe('All accounts synced again: Savings');
+      });
+
+      test('an account skipped in this run is not named as recovered', async () => {
+        const { service, sent } = setup({ a: { notifyOnPartial: 'changed', notifyOnSuccess: 'activity_only' } });
+        const results = [{ id: 'c', status: 'synced' }, { id: 'x', status: 'synced' }, { id: 'y', status: 'skipped' }];
+        await service.notifySync(success(prevPartial(X, Y), { accountResults: results }));
+        expect(sent.map(m => m.payload.message)).toEqual(['All accounts synced again: Savings']);
+      });
+
+      test('no close-out when every previously failed account was skipped', async () => {
+        const { service, sent } = setup({ a: { notifyOnPartial: 'changed', notifyOnSuccess: 'activity_only' } });
+        await service.notifySync(success(prevPartial(Y), { accountResults: [{ id: 'c', status: 'synced' }, { id: 'y', status: 'skipped' }] }));
+        expect(sent).toEqual([]);
       });
 
       test('notifyOnSuccess never beats the close-out', async () => {

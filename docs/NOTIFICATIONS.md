@@ -179,7 +179,7 @@ Decides **which partial results reach a destination**: runs where some accounts 
 - **`notifyOnSuccess: never` still wins.** It turns the destination off entirely, partials included.
 - **Full failures are not affected.** They keep [thresholds](#notification-thresholds), [rate limiting](#rate-limiting) and failure priority.
 - **Accounts are compared by id**, never by name, so renaming an account does not count as a change.
-- **The previous run** is the newest `success` or `partial` run of the same server in sync history, so the comparison survives a restart. A `failure` in between is skipped. With no previous run, or when history cannot be read, `changed` sends.
+- **The previous run** is the newest `success` or `partial` run of the same server in sync history, so the comparison survives a restart. A `failure` in between is skipped, unless a "Sync Failed" notification was delivered for it: then the next partial is sent even with the same set, so the last message is never a stale "Sync Failed". With no previous run, or when history cannot be read, `changed` sends.
 - **A shrinking set is a change.** If X and Y failed and now only X fails, a partial listing X is sent.
 - **Recovery close-out.** When the previous run was a partial and this run succeeds with no failed accounts, every `changed` destination gets one message, "All accounts synced again", naming the accounts that had failed. It replaces the normal success message for that destination, and it is sent even where `errors_only` or `activity_only` would mute the success. Destinations on `always` or `never` get the normal success handling. Generic webhooks receive it as a `success` payload whose `message` is `All accounts synced again: <names>`.
 
@@ -192,7 +192,7 @@ Decides **which partial results reach a destination**: runs where some accounts 
 
 Above: a standing broken account is reported once, then again only when the set of failing accounts changes, and once more when everything syncs again.
 
-**Limitations.** The state comes from sync history, not from delivery. If a partial reached no channel (every channel failed), `changed` still suppresses the identical next one, so that destination hears about the standing failure only when the set changes or the accounts recover. A destination that missed the partial can receive a close-out for a failure it never saw. A set that flips back and forth (X and Y, then X, then X and Y) notifies on every run. The Telegram `/notify` command changes `notifyOnSuccess` only.
+**Limitations.** The state comes from sync history, not from delivery. If a partial reached no channel (every channel failed), `changed` still suppresses the identical next one, so that destination hears about the standing failure only when the set changes or the accounts recover. A destination that missed the partial can receive a close-out for a failure it never saw. Whether a "Sync Failed" was delivered is kept in memory, so after a restart only the history comparison applies. The close-out names only accounts that synced in this run: one that was unlinked or closed since the partial is skipped, not recovered, and is left out. A set that flips back and forth (X and Y, then X, then X and Y) notifies on every run. The Telegram `/notify` command changes `notifyOnSuccess` only.
 
 #### Email Settings
 

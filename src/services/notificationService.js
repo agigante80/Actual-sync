@@ -138,6 +138,10 @@ class NotificationService {
     this.notificationHistory = {}; // Per-server notification arrays
     this.consecutiveFailures = {};
     this.recentSyncs = {};
+    // Per server, the status of the last sync notification that reached someone
+    // (#578). In memory only: after a restart notifyOnPartial falls back to the
+    // history comparison alone.
+    this.lastDeliveredStatus = {};
 
     // Initialize email transporter if enabled
     this.emailTransporter = null;
@@ -562,14 +566,22 @@ class NotificationService {
     // notifyOnPartial (#578). `changed` compares failed account ids with the
     // previous success or partial run. An unknown previous run counts as
     // changed, so a history outage sends rather than hides a partial.
+    // History skips `failure` rows (see getPreviousRunFailures), so a failure
+    // that was delivered in between is caught here instead: after "Sync Failed"
+    // the user must hear that the server is back, even with the same set.
     const previousFailed = previousRun?.status === 'partial' ? (previousRun.failedAccounts || []) : null;
     const partialChanged = status !== 'partial' || !previousFailed ||
+      this.lastDeliveredStatus[serverName] === 'failure' ||
       !sameIdSet(previousFailed.map(a => a.id), failedAccounts.map(a => a.id));
     // Close-out: after a partial, the first fully successful run tells every
     // `changed` destination once that the failures cleared, even where
     // errors_only or activity_only would mute the success. notifyOnSuccess:
     // never still wins. A test notification (bypassThresholds) never closes out.
-    const closeOutApplies = !bypassThresholds && previousFailed !== null &&
+    // It names only accounts that synced in this run: one that was unlinked or
+    // closed since is skipped, not recovered.
+    const syncedIds = new Set(accountResults.filter(r => r.status === 'synced').map(r => r.id));
+    const recovered = (previousFailed || []).filter(a => syncedIds.has(a.id));
+    const closeOutApplies = !bypassThresholds && recovered.length > 0 &&
       status === 'success' && accountsFailed === 0 && failedAccounts.length === 0;
     const allowCloseOut = (channel, entry) => closeOutApplies &&
       this.resolveMode('notifyOnPartial', channel, entry) === 'changed' &&
@@ -626,7 +638,7 @@ class NotificationService {
         const closeOut = await this._dispatchSync(
           MessageFormatter.formatSyncNotification({
             ...syncContent,
-            recoveredAccounts: previousFailed.map(a => a.name || a.id)
+            recoveredAccounts: recovered.map(a => a.name || a.id)
           }),
           `[Actual Budget Sync] ✅ Sync Recovered: ${serverName}`,
           allowCloseOut
@@ -696,6 +708,7 @@ class NotificationService {
       if (status === 'failure') {
         this.updateRateLimitTracking(serverName);
       }
+      if (!bypassThresholds) this.lastDeliveredStatus[serverName] = status;
 
       this.logger.info('Sync notification sent', {
         status,

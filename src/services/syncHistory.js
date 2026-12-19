@@ -1052,7 +1052,8 @@ class SyncHistoryService {
    * The server's previous success or partial run, for notifyOnPartial (#578).
    * `failure` rows are skipped: a failure between two partials is usually muted
    * by thresholds, so comparing against it would repeat a partial the user
-   * already has or lose the recovery close-out.
+   * already has or lose the recovery close-out. A failure that was delivered
+   * is handled in notifySync (lastDeliveredStatus), not here.
    *
    * Never throws: runSyncBank calls it inside its success path, where a throw
    * would record a healthy partial as a failure. On error it logs WARN and
