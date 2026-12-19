@@ -799,6 +799,11 @@ async function runSyncBank(server, options = {}) {
             }
             // The one retry (#577). After a stuck session nothing is retried,
             // and each held-back account keeps its first failure.
+            if (sessionStuckAfterLoop && timedOut.length > 0) {
+                serverLogger.warn('Skipped the timed-out bank sync retries: a bank sync is still running in the session', {
+                    skipped: timedOut.length
+                });
+            }
             for (const [account, firstOutcome] of timedOut) {
                 if (sessionStuckAfterLoop) {
                     recordBankOutcome(account, firstOutcome);

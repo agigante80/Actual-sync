@@ -54,9 +54,10 @@ describe('retry of a timed-out bank sync (#577)', () => {
 
     test('a late success during the drain is synced with counts unknown and not retried', async () => {
         const lateOk = () => new Promise(res => setTimeout(() => res(ok(5)), 60500));
-        const { recorded, actual } = await runSync(['a1'], { a1: lateOk },
+        const { recorded, actual, loggers } = await runSync(['a1'], { a1: lateOk },
             async (advance, started) => { await started(); for (let i = 0; i < 80; i++) await advance(1000); });
         expect(callsFor(actual, 'a1')).toBe(1);
+        expect(infoMsgs(loggers)).not.toContain('Retrying timed-out bank sync for account');
         expect(recorded.status).toBe('success');
         expect(recorded.accountResults).toEqual([expect.objectContaining({ id: 'a1', status: 'synced', countsKnown: false })]);
     });
@@ -97,7 +98,7 @@ describe('retry of a timed-out bank sync (#577)', () => {
 
     test('nothing is retried once a bank sync is stuck in the session', async () => {
         // a2 never settles: its 60 s call timeout and 1 s drain leave the session stuck.
-        const { recorded, actual } = await runSync(['a1', 'a2', 'a3'], {
+        const { recorded, actual, loggers } = await runSync(['a1', 'a2', 'a3'], {
             a1: timedOut,
             a2: () => new Promise(() => {}),
             a3: () => ok(1)
@@ -106,6 +107,9 @@ describe('retry of a timed-out bank sync (#577)', () => {
         expect(callsFor(actual, 'a3')).toBe(0);
         expect(recorded.accountsFailed).toBe(3);
         expect(recorded.accountResults.map(r => [r.id, r.status])).toEqual([['a2', 'failed'], ['a3', 'failed'], ['a1', 'failed']]);
+        expect(loggers.flatMap(l => l.warn.mock.calls)).toEqual(expect.arrayContaining([
+            ['Skipped the timed-out bank sync retries: a bank sync is still running in the session', { skipped: 1 }]
+        ]));
     });
 
     test('a retry that leaves the session stuck stops the remaining retries', async () => {
