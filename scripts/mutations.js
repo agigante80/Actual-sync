@@ -47,16 +47,16 @@ module.exports = [
         id: '169-bypass-ignored', ticket: '#169',
         desc: 'dashboard test notifications no longer bypass the gate',
         file: 'src/services/notificationService.js',
-        anchor: '      bypassThresholds || this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
-        mutant: '      this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
+        anchor: '      bypassThresholds || (!allowCloseOut(channel, entry) &&',
+        mutant: '      (!allowCloseOut(channel, entry) &&',
         tests: 'notificationService'
     },
     {
         id: '169-entry-tier-lost', ticket: '#169',
         desc: 'per-webhook-entry override ignored',
         file: 'src/services/notificationService.js',
-        anchor: '      entry?.notifyOnSuccess ??',
-        mutant: '      undefined ??',
+        anchor: 'return entry?.[key] ?? this.config[channel]?.[key]',
+        mutant: 'return this.config[channel]?.[key]',
         tests: 'notificationService'
     },
 
@@ -218,7 +218,7 @@ module.exports = [
         id: '169-warn-on-success', ticket: '#169',
         desc: 'enabledChannelCount ignores the status gate, warning on every successful sync',
         file: 'src/services/notificationService.js',
-        anchor: "          const level = this.enabledChannelCount(allow) > 0 ? 'warn' : 'debug';",
+        anchor: "          const level = this.enabledChannelCount(allowAny) > 0 ? 'warn' : 'debug';",
         mutant: "          const level = this.enabledChannelCount() > 0 ? 'warn' : 'debug';",
         tests: 'notificationService'
     },
@@ -1113,6 +1113,54 @@ module.exports = [
         anchor: "outcome.failureInfo.code === 'TIMED_OUT';",
         mutant: "outcome.failureInfo.code === 'NEVER';",
         tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '578-changed-ignored', ticket: '#578',
+        desc: 'notifyOnPartial changed never suppresses, so an unchanged partial repeats every run',
+        file: 'src/services/notificationService.js',
+        anchor: "if (partialMode === 'changed' && !partialChanged) return false;",
+        mutant: "void 0;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-sets-compared-by-name', ticket: '#578',
+        desc: 'failed sets are compared by account name, so a rename counts as a change',
+        file: 'src/services/notificationService.js',
+        anchor: "sameIdSet(previousFailed.map(a => a.id), failedAccounts.map(a => a.id))",
+        mutant: "sameIdSet(previousFailed.map(a => a.name), failedAccounts.map(a => a.name))",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-and-success-both-sent', ticket: '#578',
+        desc: 'a destination getting the close-out also gets the normal success',
+        file: 'src/services/notificationService.js',
+        anchor: "bypassThresholds || (!allowCloseOut(channel, entry) &&",
+        mutant: "bypassThresholds || (true &&",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-lost-to-muted-return', ticket: '#578',
+        desc: 'the all-channels-muted early return ignores the close-out',
+        file: 'src/services/notificationService.js',
+        anchor: "const allowAny = (channel, entry) => allow(channel, entry) || allowCloseOut(channel, entry);",
+        mutant: "const allowAny = allow;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-failure-row-is-previous-run', ticket: '#578',
+        desc: 'a failure row counts as the previous run, losing the close-out after partial, failure, success',
+        file: 'src/services/syncHistory.js',
+        anchor: "status IN ('success', 'partial')",
+        mutant: "status IN ('success', 'partial', 'failure')",
+        tests: 'syncHistory'
+    },
+    {
+        id: '578-previous-run-not-passed', ticket: '#578',
+        desc: 'runSyncBank never reads the previous run, so changed always sends',
+        file: 'src/syncService.js',
+        anchor: "const previousRun = syncHistory?.getPreviousRunFailures ? syncHistory.getPreviousRunFailures(name) : null;",
+        mutant: "const previousRun = null;",
+        tests: 'syncLateBankSync'
     },
     {
         id: '577-retry-decided-before-drain', ticket: '#577',
@@ -4276,8 +4324,8 @@ module.exports = [
         id: '392-counts-not-passed', ticket: '#392',
         desc: 'notifySync does not pass the run counts to the gate, so activity_only never sends a success',
         file: 'src/services/notificationService.js',
-        anchor: 'this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
-        mutant: 'this.shouldNotifyChannel(channel, status, entry);',
+        anchor: 'this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated }, partialChanged)',
+        mutant: 'this.shouldNotifyChannel(channel, status, entry, undefined, partialChanged)',
         tests: 'notificationService'
     },
     {

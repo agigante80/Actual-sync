@@ -135,7 +135,7 @@ Manually syncing bank transactions is tedious and error-prone. Actual-sync runs 
 - ✅ **Interactive Telegram Bot** - Real-time commands (`/status`, `/history`, `/errors`, `/sync`) with notifications
 - ✅ **Multi-Channel Alerts** - Email (SMTP), Telegram, ntfy, and webhooks (Slack, Discord, and a generic JSON webhook for Gotify/Home Assistant/n8n/custom)
 - ✅ **Honest Account Reporting** - Every notification shows which accounts synced, failed (with the error), or were skipped and why (closed / not bank-linked)
-- ✅ **Per-Channel Notification Mode** - `notifyOnSuccess` (`always` / `errors_only` / `activity_only` / `never`) set globally, per channel, or per webhook, so an alert channel can skip routine successes
+- ✅ **Per-Channel Notification Mode** - `notifyOnSuccess` (`always` / `errors_only` / `activity_only` / `never`) set globally, per channel, or per webhook, so an alert channel can skip routine successes; `notifyOnPartial` (`always` / `changed` / `never`) stops a standing partial sync from repeating on every run
 - ✅ **Smart Thresholds** - Configurable failure detection (consecutive failures, failure rate) applied to failures
 - ✅ **Rate Limiting** - Failure-notification spam prevention with configurable intervals
 - ✅ **Missing-Payment Alerts** - Compares Actual's own schedules against posted transactions per server and notifies when an expected payment is late, missing, wrong-amount, or cannot be checked (stale bank connection); see [Missing-Payment Alerts](#-missing-payment-alerts)
@@ -907,6 +907,14 @@ Actual-sync can send notifications on sync results — success, partial, or fail
 ```
 
 Test notifications from the dashboard always send, so you can still verify a muted channel.
+
+`notifyOnPartial` decides which partial syncs (some accounts failed) reach a channel, with the same precedence:
+
+- **`always`** (default): every partial sync
+- **`changed`**: only when the set of failed accounts differs from the previous run's, plus one "All accounts synced again" message when they recover
+- **`never`**: no partial syncs (full failures still notify)
+
+See [Partial results](docs/NOTIFICATIONS.md#partial-results-notifyonpartial).
 
 ### Smart Thresholds
 

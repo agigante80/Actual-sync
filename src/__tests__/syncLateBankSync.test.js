@@ -347,4 +347,13 @@ describe('api.init verbose flag (#425)', () => {
         });
         expect(notified.failedAccounts[0].error).toBe('Authentication failed (ITEM_LOGIN_REQUIRED)');
     });
+
+    test('#578: the previous run is read before this run is recorded and reaches notifySync as previousRun', async () => {
+        const previousRun = { status: 'partial', failedAccounts: [{ id: 'a2', name: 'a2' }] };
+        const { order, notified, getPreviousRunFailures } = await runSync(['a1'], { a1: () => Promise.resolve({}) },
+            async (advance, started) => { await started(); }, { previousRun });
+        expect(getPreviousRunFailures).toHaveBeenCalledWith('s1');
+        expect(order).toEqual(['getPreviousRunFailures', 'recordSync']);
+        expect(notified.previousRun).toBe(previousRun);
+    });
 });

@@ -207,6 +207,32 @@ describe('documented notification options exist in the schema (#169)', () => {
     });
 });
 
+describe('notifyOnPartial is declared, documented and demonstrated (#578)', () => {
+    const SCHEMA = JSON.parse(read('config/config.schema.json'));
+    const NOTIF = SCHEMA.properties.notifications;
+    const VALUES = ['always', 'changed', 'never'];
+
+    it('the schema accepts it globally, per channel and per webhook entry', () => {
+        expect(NOTIF.properties.notifyOnPartial.enum).toEqual(VALUES);
+        for (const channel of ['email', 'telegram', 'ntfy']) {
+            expect(NOTIF.properties[channel].properties.notifyOnPartial.enum).toEqual(VALUES);
+        }
+        for (const channel of ['slack', 'discord', 'generic']) {
+            expect(NOTIF.properties.webhooks.properties[channel].items.properties.notifyOnPartial.enum).toEqual(VALUES);
+        }
+    });
+
+    it.each(['docs/NOTIFICATIONS.md', 'docs/CONFIG.md', 'README.md'])('%s names the key and its three values', (file) => {
+        const doc = read(file);
+        expect(doc).toContain('notifyOnPartial');
+        for (const value of VALUES) expect(doc).toContain(`\`${value}\``);
+    });
+
+    it('the example config demonstrates it', () => {
+        expect(VALUES).toContain(JSON.parse(read('config/config.example.json')).notifications.notifyOnPartial);
+    });
+});
+
 /**
  * The claim that started #168: the README stated notifications fire only on
  * failures, in two places ~700 lines apart, while every success also notified.

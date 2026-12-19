@@ -287,6 +287,38 @@ describe('ConfigLoader', () => {
             expect(() => loader.validateConfig(cfg, realSchema)).toThrow('Configuration validation failed');
         });
 
+        describe('notifyOnPartial across channels (#578)', () => {
+            test('accepts every value at every level', () => {
+                const cfg = createMockConfig({
+                    notifications: {
+                        notifyOnPartial: 'changed',
+                        email: { enabled: false, notifyOnPartial: 'never' },
+                        ntfy: { enabled: false, notifyOnPartial: 'always' },
+                        telegram: { enabled: false, notifyOnPartial: 'changed' },
+                        webhooks: {
+                            slack: [{ name: 's', url: 'https://hooks.slack.com/x', notifyOnPartial: 'never' }],
+                            discord: [{ name: 'd', url: 'https://discord.com/api/webhooks/x', notifyOnPartial: 'always' }],
+                            generic: [{ name: 'g', url: 'https://example.com/hook', notifyOnPartial: 'changed' }]
+                        }
+                    }
+                });
+                expect(() => loader.validateConfig(cfg, realSchema)).not.toThrow();
+            });
+
+            test.each([
+                ['global', { notifyOnPartial: 'sometimes' }],
+                ['email', { email: { enabled: false, notifyOnPartial: 'changes' } }],
+                ['telegram', { telegram: { enabled: false, notifyOnPartial: 'errors_only' } }],
+                ['ntfy', { ntfy: { enabled: false, notifyOnPartial: 'nope' } }],
+                ['slack entry', { webhooks: { slack: [{ url: 'https://hooks.slack.com/x', notifyOnPartial: 'nope' }] } }],
+                ['discord entry', { webhooks: { discord: [{ url: 'https://discord.com/api/webhooks/x', notifyOnPartial: 'nope' }] } }],
+                ['generic entry', { webhooks: { generic: [{ url: 'https://example.com/hook', notifyOnPartial: 'nope' }] } }]
+            ])('rejects an unknown value at %s level, naming the key', (_label, notifications) => {
+                const cfg = createMockConfig({ notifications });
+                expect(() => loader.validateConfig(cfg, realSchema)).toThrow(/notifyOnPartial/);
+            });
+        });
+
         describe('notifyOnSuccess across channels (#169)', () => {
             test('accepts the global default and every per-channel override', () => {
                 const cfg = createMockConfig({

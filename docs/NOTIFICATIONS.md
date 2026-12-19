@@ -134,7 +134,7 @@ Decides **which sync results reach a channel**. Every channel supports it and th
 
 **Key points:**
 
-- **`partial` counts as an error.** A sync where some accounts failed is a failure signal, so `errors_only` reports it. (This matches ntfy, which already maps partial to `priorityOnFailure`.)
+- **`partial` counts as an error.** A sync where some accounts failed is a failure signal, so `errors_only` reports it. (This matches ntfy, which already maps partial to `priorityOnFailure`.) To stop the same partial arriving on every run, use [`notifyOnPartial`](#partial-results-notifyonpartial).
 - **`never` turns the channel off entirely**, failures included. It is an explicit opt-out, not a noise filter. The guarantee that holds is narrower: **`always`, `errors_only` and `activity_only` never suppress a failure.**
 
   > ⚠️ **Upgrading from 1.10.x or earlier?** `notifyOnSuccess` previously existed in the schema but gated nothing — a channel set to `never` still received everything, failures included. From 1.11.0 it works, so that same config now receives **nothing at all**. If you meant "don't tell me about successful syncs", you want **`errors_only`**, not `never`. The service logs a `WARN` at startup naming every channel it has muted.
@@ -165,6 +165,34 @@ Decides **which sync results reach a channel**. Every channel supports it and th
 Above: everything defaults to `errors_only`; email overrides back to `always`; the `alerts` Discord webhook inherits `errors_only` while `audit-log` records every sync.
 
 > **Telegram note:** the `/notify` bot command uses `errors` where the config key uses `errors_only`, and `activity` for `activity_only`: same modes, two spellings. `/notify` changes take effect immediately. They persist across restarts **only if** `notifications.telegram.notifyOnSuccess` is unset in config — an explicit config value wins on restart, and the bot says so when you set the mode.
+
+#### Partial results (`notifyOnPartial`)
+
+Decides **which partial results reach a destination**: runs where some accounts synced and some failed. It is resolved with the same order as `notifyOnSuccess` (webhook entry, then channel, then global, then `always`).
+
+| `notifyOnPartial` | A partial is sent when |
+|---|---|
+| `always` (default) | every time, as before this option existed |
+| `changed` | the set of failed accounts differs from the previous run's, or the previous run was not a partial |
+| `never` | never |
+
+- **`notifyOnSuccess: never` still wins.** It turns the destination off entirely, partials included.
+- **Full failures are not affected.** They keep [thresholds](#notification-thresholds), [rate limiting](#rate-limiting) and failure priority.
+- **Accounts are compared by id**, never by name, so renaming an account does not count as a change.
+- **The previous run** is the newest `success` or `partial` run of the same server in sync history, so the comparison survives a restart. A `failure` in between is skipped. With no previous run, or when history cannot be read, `changed` sends.
+- **A shrinking set is a change.** If X and Y failed and now only X fails, a partial listing X is sent.
+- **Recovery close-out.** When the previous run was a partial and this run succeeds with no failed accounts, every `changed` destination gets one message, "All accounts synced again", naming the accounts that had failed. It replaces the normal success message for that destination, and it is sent even where `errors_only` or `activity_only` would mute the success. Destinations on `always` or `never` get the normal success handling. Generic webhooks receive it as a `success` payload whose `message` is `All accounts synced again: <names>`.
+
+```json
+"notifications": {
+  "notifyOnSuccess": "activity_only",
+  "notifyOnPartial": "changed"
+}
+```
+
+Above: a standing broken account is reported once, then again only when the set of failing accounts changes, and once more when everything syncs again.
+
+**Limitations.** The state comes from sync history, not from delivery. If a partial reached no channel (every channel failed), `changed` still suppresses the identical next one, so that destination hears about the standing failure only when the set changes or the accounts recover. A destination that missed the partial can receive a close-out for a failure it never saw. A set that flips back and forth (X and Y, then X, then X and Y) notifies on every run. The Telegram `/notify` command changes `notifyOnSuccess` only.
 
 #### Email Settings
 
@@ -293,7 +321,7 @@ Tip: ntfy users can also just point a `webhooks.generic` entry at their topic fo
 
 #### Threshold Settings
 
-**Applies to `failure` results only.** Success and partial results never pass through thresholds — use [`notifyOnSuccess`](#notification-mode-notifyonsuccess) to control those.
+**Applies to `failure` results only.** Success and partial results never pass through thresholds. Use [`notifyOnSuccess`](#notification-mode-notifyonsuccess) and [`notifyOnPartial`](#partial-results-notifyonpartial) to control those.
 
 | Property | Type | Default | Range | Description |
 |----------|------|---------|-------|-------------|
@@ -1305,7 +1333,7 @@ Prefer this to setting `enabled: false` and emptying the webhook arrays. That ol
    ```
    Set it per channel to keep a low-traffic channel verbose while quietening a busy one. See [Notification mode](#notification-mode-notifyonsuccess).
 
-2. **Noisy on partial syncs** — a partial counts as an error, so `errors_only` still reports it, every time and without rate limiting. That is usually a genuine standing problem (e.g. one account whose bank link is broken). Fix the account, or set that channel to `never` if you have accepted it.
+2. **Noisy on partial syncs**: a partial counts as an error, so `errors_only` still reports it, and without rate limiting. That is usually a genuine standing problem (e.g. one account whose bank link is broken). Set `"notifyOnPartial": "changed"` to hear about it once, again when the failing accounts change, and once when they recover. See [Partial results](#partial-results-notifyonpartial). Set it to `never` to drop partials on a channel altogether.
 
 3. **Noisy on failures** — raise the thresholds:
    ```json

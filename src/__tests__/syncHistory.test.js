@@ -1278,6 +1278,36 @@ describe('SyncHistoryService', () => {
       expect(syncHistory.getLastAccountResults('Nope')).toEqual([]);
     });
 
+    test('getPreviousRunFailures returns the newest success or partial of that server, skipping failures (#578)', () => {
+      let t = Date.parse('2026-01-01T00:00:00Z');
+      syncHistory.now = () => new Date(t);
+      const failedX = { id: 'x', name: 'Savings', status: 'failed', added: 0, updated: 0, countsKnown: false };
+      const failedY = { id: 'y', name: '', status: 'failed', added: 0, updated: 0, countsKnown: false };
+      syncHistory.recordSync({ serverName: 'Vega', status: 'success', accountResults: three });
+      t += 60000;
+      syncHistory.recordSync({ serverName: 'Vega', status: 'partial', accountResults: [three[0], failedX, failedY] });
+      t += 60000;
+      syncHistory.recordSync({ serverName: 'Vega', status: 'failure', accountResults: [failedX] });
+      t += 60000;
+      syncHistory.recordSync({ serverName: 'Other', status: 'success', accountResults: three });
+      expect(syncHistory.getPreviousRunFailures('Vega')).toEqual({
+        status: 'partial',
+        failedAccounts: [{ id: 'x', name: 'Savings' }, { id: 'y', name: '' }]
+      });
+      expect(syncHistory.getPreviousRunFailures('Other')).toEqual({ status: 'success', failedAccounts: [] });
+      expect(syncHistory.getPreviousRunFailures('Nope')).toBeNull();
+    });
+
+    test('getPreviousRunFailures logs WARN and returns null on a database error (#578)', () => {
+      const warn = jest.spyOn(syncHistory.logger, 'warn').mockImplementation(() => {});
+      jest.spyOn(syncHistory.db, 'prepare').mockImplementation(() => { throw new Error('database is locked'); });
+      expect(syncHistory.getPreviousRunFailures('Vega')).toBeNull();
+      expect(warn).toHaveBeenCalledWith(
+        'Could not read the previous sync run; notifyOnPartial treats it as unknown',
+        expect.objectContaining({ serverName: 'Vega', error: 'database is locked' })
+      );
+    });
+
     test('cleanup removes child rows of expired syncs and keeps recent ones', () => {
       const old = new Date(); old.setDate(old.getDate() - 35);
       const oldId = syncHistory.db.prepare(

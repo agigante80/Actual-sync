@@ -931,6 +931,10 @@ async function runSyncBank(server, options = {}) {
             cancelPendingRetry(name);
         }
         
+        // The previous run's failed accounts for notifyOnPartial (#578), read
+        // before this run is recorded. It never throws; null means unknown.
+        const previousRun = syncHistory?.getPreviousRunFailures ? syncHistory.getPreviousRunFailures(name) : null;
+
         // Record sync in history
         if (syncHistory) {
             syncHistory.recordSync({
@@ -993,7 +997,8 @@ async function runSyncBank(server, options = {}) {
                     errorCode: errorCode,
                     correlationId,
                     context: {},
-                    bypassThresholds: false
+                    bypassThresholds: false,
+                    previousRun
                 });
             } catch (notifyError) {
                 logger.error('Failed to send sync notification', { 
