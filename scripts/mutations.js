@@ -1115,6 +1115,14 @@ module.exports = [
         tests: 'syncTimeoutRetry'
     },
     {
+        id: '577-retry-decided-before-drain', ticket: '#577',
+        desc: 'the retry reads the pre-drain PHASE_TIMEOUT, so the real (late) TIMED_OUT is never retried',
+        file: 'src/syncService.js',
+        anchor: "failure = lateBankError;",
+        mutant: "failure = bankSyncError;",
+        tests: 'syncTimeoutRetry'
+    },
+    {
         id: '577-retried-account-double-counted', ticket: '#577',
         desc: 'the first timeout is recorded before the retry, so a recovered account is also failed',
         file: 'src/syncService.js',

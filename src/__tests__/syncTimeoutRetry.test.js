@@ -52,6 +52,15 @@ describe('retry of a timed-out bank sync (#577)', () => {
         expect(recorded.accountsFailed).toBe(0);
     });
 
+    test('a late success during the drain is synced with counts unknown and not retried', async () => {
+        const lateOk = () => new Promise(res => setTimeout(() => res(ok(5)), 60500));
+        const { recorded, actual } = await runSync(['a1'], { a1: lateOk },
+            async (advance, started) => { await started(); for (let i = 0; i < 80; i++) await advance(1000); });
+        expect(callsFor(actual, 'a1')).toBe(1);
+        expect(recorded.status).toBe('success');
+        expect(recorded.accountResults).toEqual([expect.objectContaining({ id: 'a1', status: 'synced', countsKnown: false })]);
+    });
+
     test('an account that times out twice is failed once, with the timeout category and code', async () => {
         const { recorded, actual, loggers, notified } = await runSync(['a1', 'a2'], {
             a1: timedOut,
