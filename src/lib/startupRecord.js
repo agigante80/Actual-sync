@@ -25,7 +25,7 @@ const { DEFAULT_PHASE_TIMEOUT_SECONDS } = require('./actualTimeouts');
 
 // Bump when config/config.schema.json changes in a way that matters to an
 // operator comparing two logs (a key added, removed or re-typed).
-const CONFIG_SCHEMA_VERSION = 1;
+const CONFIG_SCHEMA_VERSION = 2; // 2: sync.retryTimedOutAccounts (#577)
 
 const DEFAULT_LOG_DIR = './logs';
 const DEFAULT_RETENTION_DAYS = 30; // the logger's default rotation.maxFiles

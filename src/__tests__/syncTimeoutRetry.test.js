@@ -1,9 +1,10 @@
 /**
  * Behavioural tests for the one retry of a TIMED_OUT bank sync (#577).
  *
- * @actual-app/api gives SimpleFIN, Pluggy, Akahu and Enable Banking 60 s per
- * account and then throws BankSyncError code TIMED_OUT. Loads the real
- * src/syncService.js with the harness of syncLateBankSync.test.js.
+ * @actual-app/api gives a SimpleFIN account 60 s and then throws BankSyncError
+ * code TIMED_OUT (Pluggy, Akahu and Enable Banking time out as a codeless
+ * network failure, which is not retried). Loads the real src/syncService.js
+ * through the shared harness in helpers/syncRunHarness.js.
  */
 const { runSync, deferred, flush } = require('./helpers/syncRunHarness');
 
@@ -35,6 +36,20 @@ describe('retry of a timed-out bank sync (#577)', () => {
         expect(recorded.accountsFailed).toBe(0);
         expect(recorded.transactionsAdded).toBe(3);
         expect(infoMsgs(loggers)).toEqual(expect.arrayContaining(['Retrying timed-out bank sync for account', 'Bank sync succeeded on retry']));
+    });
+
+    test('a TIMED_OUT that arrives late, during the #284 drain, is retried too', async () => {
+        // The real case: actual-sync's own 60 s limit fires first and Actual's
+        // TIMED_OUT lands about 150 ms later, inside the drain.
+        const lateTimedOut = () => new Promise((_, rej) => setTimeout(
+            () => rej(Object.assign(new Error('x'), { code: 'TIMED_OUT' })), 60500));
+        const { recorded, actual } = await runSync(['a1', 'a2'], {
+            a1: seq(lateTimedOut, () => ok(1)),
+            a2: () => ok(1)
+        }, async (advance, started) => { await started(); for (let i = 0; i < 80; i++) await advance(1000); });
+        expect(actual.runBankSync.mock.calls.map(c => c[0].accountId)).toEqual(['a1', 'a2', 'a1']);
+        expect(recorded.status).toBe('success');
+        expect(recorded.accountsFailed).toBe(0);
     });
 
     test('an account that times out twice is failed once, with the timeout category and code', async () => {
