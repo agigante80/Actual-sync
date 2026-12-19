@@ -392,7 +392,8 @@ their own process with their own API session, so do not run them while the servi
 
 Hung calls (#272): each Actual API call a sync makes (`init`, `downloadBudget`, `loadBudget`,
 `aqlQuery`, `sync`, `shutdown`) is bounded by `sync.phaseTimeoutSeconds` (default 300), and
-`runBankSync` by 60 seconds per account. A call that runs out of time fails the sync with the
+`runBankSync` by 60 seconds per account (a SimpleFIN account that fails with `TIMED_OUT`, the
+60 second limit inside `@actual-app/api`, is retried once after the other accounts, #577). A call that runs out of time fails the sync with the
 phase named. A timeout only stops waiting: the call itself keeps running inside the one shared
 Actual session, so the sync keeps its queue slot for up to one more phase timeout while that call
 finishes, and only then runs `shutdown`, so a late download cannot leave its budget open for the

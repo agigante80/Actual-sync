@@ -30,6 +30,7 @@ describe('classifyError', () => {
 
     test.each([
         [{ code: 'ETIMEDOUT' }, 'timeout'],
+        [{ code: 'TIMED_OUT' }, 'timeout'], // @actual-app/api bank sync provider limit (#577)
         [{ code: 'ECONNREFUSED' }, 'upstream_unavailable'],
         [{ statusCode: 401 }, 'auth'],
         [{ statusCode: 404 }, 'not_found'],

@@ -255,7 +255,7 @@ const FIELDS = Object.freeze({
     dashboardBind: op('string'),
     dashboardAuth: op('string'),
     tls: op('boolean'),
-    timeouts: op('object', { children: { phaseTimeoutSeconds: op('number') } }),
+    timeouts: op('object', { children: { phaseTimeoutSeconds: op('number'), retryTimedOutAccounts: op('boolean') } }),
     configSchemaVersion: op('number'),
     // sync_history migration (#438): how many rows were rewritten.
     rows: op('number'),

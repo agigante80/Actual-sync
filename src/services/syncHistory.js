@@ -1049,6 +1049,42 @@ class SyncHistoryService {
   }
 
   /**
+   * The server's previous success or partial run, for notifyOnPartial (#578).
+   * `failure` rows are skipped: a failure between two partials is usually muted
+   * by thresholds, so comparing against it would repeat a partial the user
+   * already has or lose the recovery close-out. A failure that was delivered
+   * is handled in notifySync (lastDeliveredStatus), not here.
+   *
+   * Never throws: runSyncBank calls it inside its success path, where a throw
+   * would record a healthy partial as a failure. On error it logs WARN and
+   * returns null, which notifySync reads as "unknown" and sends.
+   *
+   * @param {string} serverName
+   * @returns {?{status: string, failedAccounts: Array<{id: string, name: ?string}>}}
+   */
+  getPreviousRunFailures(serverName) {
+    try {
+      const last = this.db.prepare(`
+        SELECT id, status FROM sync_history
+        WHERE server_name = ? AND status IN ('success', 'partial')
+        ORDER BY timestamp DESC, id DESC LIMIT 1
+      `).get(serverName);
+      if (!last) return null;
+      const failedAccounts = this.db.prepare(`
+        SELECT account_id, account_name FROM sync_history_account
+        WHERE sync_id = ? AND status = 'failed' ORDER BY rowid
+      `).all(last.id).map(r => ({ id: r.account_id, name: r.account_name }));
+      return { status: last.status, failedAccounts };
+    } catch (error) {
+      this.logger.warn('Could not read the previous sync run; notifyOnPartial treats it as unknown', {
+        serverName,
+        error: error.message
+      });
+      return null;
+    }
+  }
+
+  /**
    * Get sync statistics
    * @param {Object} filters - Query filters
    * @param {string} filters.serverName - Filter by server name

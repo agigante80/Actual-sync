@@ -7,6 +7,8 @@
 
 const { escapeHtml, escapeSlack, escapeDiscordMarkdown } = require('./channelEscape');
 
+const RECOVERED_HEADLINE = 'All accounts synced again';
+
 class MessageFormatter {
   /**
    * Format sync success/failure notification
@@ -23,6 +25,7 @@ class MessageFormatter {
    * @param {number} result.transactionsUpdated - Existing transactions it matched and updated (#391)
    * @param {string} result.error - Error message (for failures)
    * @param {string} result.errorCode - Error code (for failures)
+   * @param {string[]} [result.recoveredAccounts] - Close-out (#578): names of the accounts the previous partial run failed
    * @returns {Object} Formatted messages for all channels
    */
   static formatSyncNotification(result) {
@@ -44,6 +47,11 @@ class MessageFormatter {
       statusText = 'Failed';
     }
     
+    // A close-out (#578) is a success that follows a partial run.
+    const recoveredAccounts = isSuccess && !hasIssues && Array.isArray(result.recoveredAccounts)
+      ? result.recoveredAccounts : [];
+    if (recoveredAccounts.length > 0) statusText = 'Recovered';
+
     // Format duration
     const duration = result.duration >= 1000 
       ? `${(result.duration / 1000).toFixed(1)}s`
@@ -68,7 +76,8 @@ class MessageFormatter {
       skippedAccounts: result.skippedAccounts || [],
       accountResults: Array.isArray(result.accountResults) ? result.accountResults : [],
       transactionsAdded: this._count(result.transactionsAdded),
-      transactionsUpdated: this._count(result.transactionsUpdated)
+      transactionsUpdated: this._count(result.transactionsUpdated),
+      recoveredAccounts
     };
 
     const text = this._formatPlainText(content);
@@ -85,7 +94,11 @@ class MessageFormatter {
         status,
         server: content.serverName,
         durationMs: content.durationMs,
-        message: `Sync ${content.statusText}`,
+        // A close-out names the recovered accounts in `message`, so the payload
+        // keeps its shape (#578).
+        message: recoveredAccounts.length > 0
+          ? `${RECOVERED_HEADLINE}: ${recoveredAccounts.join(', ')}`
+          : `Sync ${content.statusText}`,
         accounts: {
           synced: content.succeededAccounts.length,
           failed: content.failedAccounts.length,
@@ -249,6 +262,11 @@ class MessageFormatter {
     text += `Server: ${content.serverName}\n`;
     text += `Duration: ${content.duration}\n`;
 
+    if (content.recoveredAccounts.length > 0) {
+      text += `\n${RECOVERED_HEADLINE}. These had failed on the previous run:\n`;
+      content.recoveredAccounts.forEach(name => { text += `  • ${name}\n`; });
+    }
+
     // Server-level error (e.g. connection/auth) shown regardless of account data.
     if (!content.isSuccess && content.error) {
       text += `Error: ${content.error}\n`;
@@ -332,6 +350,18 @@ class MessageFormatter {
         <span class="value">${escapeHtml(content.duration)}</span>
       </div>`;
     
+    if (content.recoveredAccounts.length > 0) {
+      html += `
+      <div class="field">
+        <span class="label">${escapeHtml(RECOVERED_HEADLINE)}. These had failed on the previous run:</span>
+        <ul class="account-list">`;
+      content.recoveredAccounts.forEach(name => {
+        html += `<li class="account-item">• ${escapeHtml(name)}</li>`;
+      });
+      html += `</ul>
+      </div>`;
+    }
+
     if (!content.isSuccess && content.error) {
       html += `
       <div class="field">
@@ -439,6 +469,16 @@ class MessageFormatter {
       ]
     };
     
+    if (content.recoveredAccounts.length > 0) {
+      payload.blocks.push({
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `*${RECOVERED_HEADLINE}.* These had failed on the previous run:\n${this._joinCapped(content.recoveredAccounts.map(n => `• ${escapeSlack(n)}`), 900)}`
+        }
+      });
+    }
+
     // Server-level error first (failure path).
     if (!content.isSuccess && content.error) {
       payload.blocks.push({
@@ -494,6 +534,13 @@ class MessageFormatter {
       { name: 'Duration', value: escapeDiscordMarkdown(content.duration), inline: true }
     ];
     
+    if (content.recoveredAccounts.length > 0) {
+      fields.push({
+        name: `${RECOVERED_HEADLINE}. These had failed on the previous run:`,
+        value: this._joinCapped(content.recoveredAccounts.map(n => `• ${escapeDiscordMarkdown(n)}`), 1000)
+      });
+    }
+
     if (!content.isSuccess && content.error) {
       fields.push({ name: 'Error', value: escapeDiscordMarkdown(content.error) });
       if (content.errorCode) {
