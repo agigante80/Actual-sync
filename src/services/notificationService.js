@@ -25,6 +25,13 @@ const {
 const BRAND_NAME = 'Actual-sync';
 const LOGO_URL = 'https://raw.githubusercontent.com/agigante80/Actual-sync/main/unraid/actual-sync-icon.png';
 
+/** True when two id lists hold the same ids, ignoring order and repeats (#578). */
+function sameIdSet(a, b) {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every(id => right.has(id));
+}
+
 class NotificationService {
   /**
    * Create a NotificationService instance
@@ -65,6 +72,8 @@ class NotificationService {
       // Global fallback for the per-channel notifyOnSuccess gate (#169). Kept at
       // 'always' so an existing config that sets nothing keeps its old behavior.
       notifyOnSuccess: config.notifyOnSuccess,
+      // Global fallback for notifyOnPartial (#578); unset resolves to 'always'.
+      notifyOnPartial: config.notifyOnPartial,
       email: {
         enabled: false,
         host: 'smtp.gmail.com',
@@ -129,6 +138,10 @@ class NotificationService {
     this.notificationHistory = {}; // Per-server notification arrays
     this.consecutiveFailures = {};
     this.recentSyncs = {};
+    // Per server, the status of the last sync notification that reached someone
+    // (#578). In memory only: after a restart notifyOnPartial falls back to the
+    // history comparison alone.
+    this.lastDeliveredStatus = {};
 
     // Initialize email transporter if enabled
     this.emailTransporter = null;
@@ -340,16 +353,20 @@ class NotificationService {
    *
    * @param {Object} [entry] - Webhook array entry, for per-entry overrides
    * @param {{transactionsAdded?: number, transactionsUpdated?: number}} [counts] - The run's transaction counts (#392)
+   * @param {boolean} [partialChanged=true] - For a partial: whether its failed account set differs from the previous run's (#578)
    * @returns {boolean} True if the notification should be dispatched
    */
-  shouldNotifyChannel(channel, status, entry, counts) {
-    const mode =
-      entry?.notifyOnSuccess ??
-      this.config[channel]?.notifyOnSuccess ??
-      this.config.notifyOnSuccess ??
-      'always';
+  shouldNotifyChannel(channel, status, entry, counts, partialChanged = true) {
+    const mode = this.resolveMode('notifyOnSuccess', channel, entry);
 
     if (mode === 'never') return false;
+    // notifyOnPartial (#578) comes after the notifyOnSuccess opt-out and only
+    // filters partials; the modes below never mute a partial.
+    if (status === 'partial') {
+      const partialMode = this.resolveMode('notifyOnPartial', channel, entry);
+      if (partialMode === 'never') return false;
+      if (partialMode === 'changed' && !partialChanged) return false;
+    }
     // Startup has no sync status, so errors_only has nothing to filter on.
     if (status === 'startup') return true;
     if (mode === 'errors_only') return status !== 'success';
@@ -357,6 +374,19 @@ class NotificationService {
       return status !== 'success' || (counts?.transactionsAdded ?? 0) + (counts?.transactionsUpdated ?? 0) > 0;
     }
     return true;
+  }
+
+  /**
+   * Resolve a per-destination mode key: webhook entry, then channel, then the
+   * global notifications value, then 'always' (#169, #578).
+   *
+   * @param {'notifyOnSuccess'|'notifyOnPartial'} key
+   * @param {string} channel
+   * @param {Object} [entry] - Webhook array entry
+   * @returns {string}
+   */
+  resolveMode(key, channel, entry) {
+    return entry?.[key] ?? this.config[channel]?.[key] ?? this.config[key] ?? 'always';
   }
 
   /**
@@ -471,6 +501,8 @@ class NotificationService {
    * @param {string} result.correlationId - Correlation ID
    * @param {Object} result.context - Additional context
    * @param {boolean} result.bypassThresholds - Skip threshold checks (for tests)
+   * @param {?{status: string, failedAccounts: Array<{id: string, name: ?string}>}} [result.previousRun] -
+   *   The server's previous success or partial run, from sync history (#578). null or missing: unknown.
    * @returns {Promise<Object>} Notification result
    */
   async notifySync(result) {
@@ -489,7 +521,8 @@ class NotificationService {
       error,
       errorCode,
       correlationId,
-      bypassThresholds = false
+      bypassThresholds = false,
+      previousRun = null
     } = result;
 
     // For failures, check thresholds unless bypassed (test notifications)
@@ -529,14 +562,41 @@ class NotificationService {
     // senders directly rather than notifySync(), so no production caller passes
     // bypassThresholds:true — this branch is exercised only by tests. It is kept
     // so the invariant holds if that route is ever migrated onto notifySync().
+    //
+    // notifyOnPartial (#578). `changed` compares failed account ids with the
+    // previous success or partial run. An unknown previous run counts as
+    // changed, so a history outage sends rather than hides a partial.
+    // History skips `failure` rows (see getPreviousRunFailures), so a failure
+    // that was delivered in between is caught here instead: after "Sync Failed"
+    // the user must hear that the server is back, even with the same set.
+    const previousFailed = previousRun?.status === 'partial' ? (previousRun.failedAccounts || []) : null;
+    const partialChanged = status !== 'partial' || !previousFailed ||
+      this.lastDeliveredStatus[serverName] === 'failure' ||
+      !sameIdSet(previousFailed.map(a => a.id), failedAccounts.map(a => a.id));
+    // Close-out: after a partial, the first fully successful run tells every
+    // `changed` destination once that the failures cleared, even where
+    // errors_only or activity_only would mute the success. notifyOnSuccess:
+    // never still wins. A test notification (bypassThresholds) never closes out.
+    // It names only accounts that synced in this run: one that was unlinked or
+    // closed since is skipped, not recovered.
+    const syncedIds = new Set(accountResults.filter(r => r.status === 'synced').map(r => r.id));
+    const recovered = (previousFailed || []).filter(a => syncedIds.has(a.id));
+    const closeOutApplies = !bypassThresholds && recovered.length > 0 &&
+      status === 'success' && accountsFailed === 0 && failedAccounts.length === 0;
+    const allowCloseOut = (channel, entry) => closeOutApplies &&
+      this.resolveMode('notifyOnPartial', channel, entry) === 'changed' &&
+      this.resolveMode('notifyOnSuccess', channel, entry) !== 'never';
+    // A destination that gets the close-out never also gets the normal success.
     const allow = (channel, entry) =>
-      bypassThresholds || this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });
+      bypassThresholds || (!allowCloseOut(channel, entry) &&
+        this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated }, partialChanged));
+    const allowAny = (channel, entry) => allow(channel, entry) || allowCloseOut(channel, entry);
 
     const anyActive =
-      allow('email') || allow('ntfy') || allow('telegram') ||
-      (this.config.webhooks.slack || []).some(w => allow('slack', w)) ||
-      (this.config.webhooks.discord || []).some(w => allow('discord', w)) ||
-      (this.config.webhooks.generic || []).some(w => allow('generic', w));
+      allowAny('email') || allowAny('ntfy') || allowAny('telegram') ||
+      (this.config.webhooks.slack || []).some(w => allowAny('slack', w)) ||
+      (this.config.webhooks.discord || []).some(w => allowAny('discord', w)) ||
+      (this.config.webhooks.generic || []).some(w => allowAny('generic', w));
 
     if (!anyActive) {
       this.logger.debug('All channels muted for this status, skipping notification', {
@@ -551,7 +611,7 @@ class NotificationService {
     }
 
     // Format unified message content
-    const formatted = MessageFormatter.formatSyncNotification({
+    const syncContent = {
       status,
       serverName,
       duration,
@@ -565,40 +625,32 @@ class NotificationService {
       transactionsUpdated,
       error,
       errorCode
-    });
-
-    // Send via all configured channels
-    const results = {
-      email: null,
-      slack: [],
-      discord: [],
-      telegram: null
     };
+    const subject = status === 'success' && accountsFailed === 0
+      ? `[Actual Budget Sync] ✅ Sync Successful: ${serverName}`
+      : status === 'partial' || accountsFailed > 0
+      ? `[Actual Budget Sync] ⚠️ Sync Issues: ${serverName}`
+      : `[Actual Budget Sync] ❌ Sync Failed: ${serverName}`;
 
     try {
-      // Send email
-      if (this.config.email.enabled && this.emailTransporter && allow('email')) {
-        const subject = status === 'success' && accountsFailed === 0
-          ? `[Actual Budget Sync] ✅ Sync Successful: ${serverName}`
-          : status === 'partial' || accountsFailed > 0
-          ? `[Actual Budget Sync] ⚠️ Sync Issues: ${serverName}`
-          : `[Actual Budget Sync] ❌ Sync Failed: ${serverName}`;
-
-        results.email = await this.sendFormattedEmail(subject, formatted.text, formatted.html);
-      }
-
-      // Send webhooks using unified payloads
-      results.slack = await this.sendSlackFormattedWebhooks(formatted.slack, allow);
-      results.discord = await this.sendDiscordFormattedWebhooks(formatted.discord, allow);
-      results.generic = await this.sendGenericWebhooks(formatted.generic, allow);
-      results.ntfy = allow('ntfy') ? await this.sendNtfy(formatted.ntfy) : null;
-
-      // Send Telegram
-      if ((this.config.telegram?.enabled || this.config.webhooks?.telegram?.length > 0) && allow('telegram')) {
-        // Plain text (no parse_mode); a long per-account list must not exceed
-        // Telegram's 4096 limit, or the API rejects the whole message (#427).
-        const success = await this.sendTelegramMessage(truncateWithEllipsis(formatted.text, TELEGRAM_TEXT_MAX));
-        results.telegram = success;
+      const results = await this._dispatchSync(MessageFormatter.formatSyncNotification(syncContent), subject, allow);
+      if (closeOutApplies) {
+        const closeOut = await this._dispatchSync(
+          MessageFormatter.formatSyncNotification({
+            ...syncContent,
+            recoveredAccounts: recovered.map(a => a.name || a.id)
+          }),
+          `[Actual Budget Sync] ✅ Sync Recovered: ${serverName}`,
+          allowCloseOut
+        );
+        // allow and allowCloseOut never both pass one destination, so a
+        // single-valued channel is set by at most one of the two dispatches.
+        results.email = results.email ?? closeOut.email;
+        results.ntfy = results.ntfy ?? closeOut.ntfy;
+        results.telegram = results.telegram ?? closeOut.telegram;
+        for (const channel of ['slack', 'discord', 'generic']) {
+          results[channel] = [...results[channel], ...closeOut[channel]];
+        }
       }
 
       // Only claim delivery if something actually got through (#171). The
@@ -624,7 +676,7 @@ class NotificationService {
           // anyActive consults the mode without checking enablement — so counting
           // enablement alone warned on every successful sync, punishing exactly
           // the config the docs recommend for reducing noise.
-          const level = this.enabledChannelCount(allow) > 0 ? 'warn' : 'debug';
+          const level = this.enabledChannelCount(allowAny) > 0 ? 'warn' : 'debug';
           this.logger[level]('No live notification channel for this status', {
             status,
             serverName,
@@ -656,6 +708,7 @@ class NotificationService {
       if (status === 'failure') {
         this.updateRateLimitTracking(serverName);
       }
+      if (!bypassThresholds) this.lastDeliveredStatus[serverName] = status;
 
       this.logger.info('Sync notification sent', {
         status,
@@ -685,6 +738,33 @@ class NotificationService {
       });
       throw err;
     }
+  }
+
+  /**
+   * Send one formatted sync notification to every destination `allow` passes.
+   * @param {Object} formatted - MessageFormatter.formatSyncNotification output
+   * @param {string} subject - Email subject
+   * @param {(channel: string, entry?: Object) => boolean} allow
+   * @returns {Promise<Object>} Per-channel results, as _deliveryOutcome reads them
+   */
+  async _dispatchSync(formatted, subject, allow) {
+    const results = { email: null, slack: [], discord: [], generic: [], ntfy: null, telegram: null };
+
+    if (this.config.email.enabled && this.emailTransporter && allow('email')) {
+      results.email = await this.sendFormattedEmail(subject, formatted.text, formatted.html);
+    }
+
+    results.slack = await this.sendSlackFormattedWebhooks(formatted.slack, allow);
+    results.discord = await this.sendDiscordFormattedWebhooks(formatted.discord, allow);
+    results.generic = await this.sendGenericWebhooks(formatted.generic, allow);
+    results.ntfy = allow('ntfy') ? await this.sendNtfy(formatted.ntfy) : null;
+
+    if ((this.config.telegram?.enabled || this.config.webhooks?.telegram?.length > 0) && allow('telegram')) {
+      // Plain text (no parse_mode); a long per-account list must not exceed
+      // Telegram's 4096 limit, or the API rejects the whole message (#427).
+      results.telegram = await this.sendTelegramMessage(truncateWithEllipsis(formatted.text, TELEGRAM_TEXT_MAX));
+    }
+    return results;
   }
 
   /**

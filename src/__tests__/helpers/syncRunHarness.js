@@ -37,11 +37,15 @@ function makeLogger({ sinksThrow = false } = {}) {
  * `script(actual, advance)` drives the late settlements.
  * Resolves to { recorded, actual }.
  */
-async function runSync(accountIds, bankCalls, script, { failEvaluation = false, logging = {}, sinksThrow = false, sync = {}, serverSync } = {}) {
+async function runSync(accountIds, bankCalls, script, { failEvaluation = false, logging = {}, sinksThrow = false, sync = {}, serverSync, previousRun = null } = {}) {
     jest.resetModules();
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'late-bank-'));
-    const recordSync = jest.fn();
+    // `order` records the history calls in sequence: #578 reads the previous
+    // run before this one is recorded.
+    const order = [];
+    const recordSync = jest.fn(() => { order.push('recordSync'); });
+    const getPreviousRunFailures = jest.fn(() => { order.push('getPreviousRunFailures'); return previousRun; });
     // #260: maybeRunScheduleAlerts marks failure on the caller's outcome object
     // (as the real step does); persistPaymentSnapshot records what it received.
     const maybeRun = jest.fn(async (server, opts) => {
@@ -82,7 +86,11 @@ async function runSync(accountIds, bankCalls, script, { failEvaluation = false, 
         describeCompatibility: () => ({ verdict: 'unknown', level: 'debug', message: '' })
     }));
     jest.doMock('../../services/syncHistory', () => ({
-        SyncHistoryService: function () { this.recordSync = recordSync; this.persistAccountMetadata = jest.fn(); }
+        SyncHistoryService: function () {
+            this.recordSync = recordSync;
+            this.getPreviousRunFailures = getPreviousRunFailures;
+            this.persistAccountMetadata = jest.fn();
+        }
     }));
     jest.doMock('../../services/healthCheck', () => ({
         HealthCheckService: function () { this.updateSyncStatus = jest.fn(); this.broadcastLog = jest.fn(); }
@@ -116,7 +124,7 @@ async function runSync(accountIds, bankCalls, script, { failEvaluation = false, 
             await until(() => recordSync.mock.calls.length > 0 || i > 3);
         }
         expect(exit).not.toHaveBeenCalled();
-        return { loggers, recorded: recordSync.mock.calls[0]?.[0], actual, persist, notified: notifySync.mock.calls[0]?.[0] };
+        return { loggers, recorded: recordSync.mock.calls[0]?.[0], actual, persist, notified: notifySync.mock.calls[0]?.[0], order, getPreviousRunFailures };
     } finally {
         process.argv = argv;
         exit.mockRestore();
