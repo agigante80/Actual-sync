@@ -38,6 +38,8 @@ const OWN = Symbol.for('actual-sync.ownError');
 const CODE_CATEGORY = {
     ETIMEDOUT: 'timeout', ESOCKETTIMEDOUT: 'timeout', ECONNABORTED: 'timeout',
     UND_ERR_CONNECT_TIMEOUT: 'timeout', PHASE_TIMEOUT: 'timeout',
+    // @actual-app/api's bank sync code when a provider call passes its 60 s limit (#577)
+    TIMED_OUT: 'timeout',
     ECONNREFUSED: 'upstream_unavailable', ECONNRESET: 'upstream_unavailable',
     ENOTFOUND: 'upstream_unavailable', EAI_AGAIN: 'upstream_unavailable',
     EHOSTUNREACH: 'upstream_unavailable', ENETUNREACH: 'upstream_unavailable',

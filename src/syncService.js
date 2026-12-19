@@ -294,6 +294,7 @@ function getSyncConfig(server) {
         baseRetryDelayMs: server.sync?.baseRetryDelayMs ?? globalSyncConfig.baseRetryDelayMs,
         schedule: server.sync?.schedule ?? globalSyncConfig.schedule,
         phaseTimeoutSeconds: server.sync?.phaseTimeoutSeconds ?? globalSyncConfig.phaseTimeoutSeconds ?? DEFAULT_PHASE_TIMEOUT_SECONDS,
+        retryTimedOutAccounts: server.sync?.retryTimedOutAccounts ?? globalSyncConfig.retryTimedOutAccounts ?? true,
         autoRetry: {
             enabled: server.sync?.autoRetry?.enabled ?? globalSyncConfig.autoRetry?.enabled ?? true,
             maxAttempts: server.sync?.autoRetry?.maxAttempts ?? globalSyncConfig.autoRetry?.maxAttempts ?? 1,
@@ -622,133 +623,162 @@ async function runSyncBank(server, options = {}) {
             }, serverLogger);
         }
             
+        // One runBankSync attempt for an account, with the #284 drain. It
+        // decides the outcome and changes no counters, so the timed-out retry
+        // (#577) can run it a second time; recordBankOutcome records it.
+        const attemptBankSync = async (account) => {
+            let sessionStuck = false;
+            let lateBankSync = null; // 'ok' / 'failed' once a timed-out runBankSync settles (#284)
+            let lateBankError = null; // what it failed with
+            const timer = serverLogger.startTimer(`account-sync-${account.id}`);
+            serverLogger.info(`Starting bank sync for account`, {
+                accountId: account.id,
+                accountName: account.name
+            });
+            try {
+                serverLogger.debug('Calling runBankSync for account', {
+                    accountId: account.id,
+                    accountName: account.name
+                });
+
+                // Wrap runBankSync with timeout (60 seconds) to catch hung promises
+                const bankCall = Promise.resolve(actual.runBankSync({ accountId: account.id }));
+                bankCall.then(() => { lateBankSync = 'ok'; }, (err) => { lateBankSync = 'failed'; lateBankError = err; });
+                const result = await withTimeout(bankCall, 60000, 'runBankSync', lateActualCalls);
+
+                // Add a small delay to allow any background operations to complete
+                // This works around a race condition in Actual API where runBankSync
+                // can resolve before background sync operations fully complete
+                await new Promise(resolve => setTimeout(resolve, 500));
+
+                // The result carries transaction data and its shape depends on the
+                // @actual-app/api version. Log only the two counts, the key names
+                // and array lengths, never the result itself. (#391, #434)
+                const counts = bankSyncCounts(result);
+                serverLogger.debug('runBankSync result', {
+                    accountId: account.id,
+                    accountName: account.name,
+                    added: counts.added,
+                    updated: counts.updated,
+                    keys: result && typeof result === 'object' ? Object.keys(result) : [],
+                    lengths: describeResultLengths(result)
+                });
+                return { kind: 'synced', counts, late: false, sessionStuck, timer };
+            } catch (bankSyncError) {
+                // A timed-out runBankSync is still running in the one shared
+                // session. Give it a phase timeout to finish before the next
+                // account starts; if it does not, stop the loop. (#284)
+                let failure = bankSyncError;
+                if (bankSyncError instanceof PhaseTimeoutError) {
+                    sessionStuck = !(await lateActualCalls.drain(phaseTimeoutMs));
+                    // It finished during the drain and worked: the account
+                    // is fine, so do not report it failed. (#284)
+                    if (!sessionStuck && lateBankSync === 'ok') {
+                        return { kind: 'synced', counts: null, late: true, sessionStuck, timer };
+                    }
+                    // It finished during the drain and failed: report and
+                    // classify its real error (so a late "No new
+                    // transactions" still gets the #98 rule below), not the
+                    // timeout. (#284)
+                    if (!sessionStuck && lateBankSync === 'failed' && lateBankError) {
+                        failure = lateBankError;
+                    }
+                }
+                // The raw text is read here to recognise a healthy outcome and
+                // goes no further: every record, the history row and the
+                // notification get the classified safe text. (#438)
+                const rawMsg = failure?.message || failure?.toString() || String(failure) || 'Unknown error';
+                // "No new transactions" is a healthy outcome, not a failure -
+                // count it as a success so a quiet linked account isn't reported
+                // as failed. (#98)
+                if (rawMsg && /no new transactions|no transactions found|nothing to sync/i.test(rawMsg)) {
+                    return { kind: 'quiet', sessionStuck, timer };
+                }
+                return { kind: 'failed', failure, failureInfo: classifyError(failure), sessionStuck, timer };
+            }
+        };
+
+        const recordBankOutcome = (account, outcome) => {
+            if (outcome.kind === 'synced' || outcome.kind === 'quiet') {
+                accountsSucceeded++;
+                succeededAccounts.push(account.name);
+                succeededAccountIds.push(account.id);
+            }
+            if (outcome.kind === 'synced' && !outcome.late) {
+                transactionsAdded += outcome.counts.added;
+                transactionsUpdated += outcome.counts.updated;
+                recordAccountResult(account, 'synced', outcome.counts);
+                const accountDuration = outcome.timer();
+                serverLogger.info('Bank sync completed for account', {
+                    accountId: account.id,
+                    durationMs: accountDuration
+                });
+            } else if (outcome.kind === 'synced') {
+                recordAccountResult(account, 'synced'); // late: counts unknown
+                outcome.timer();
+                // Its result arrived after withTimeout gave up, so its
+                // transaction counts are not known and add 0. (#391)
+                serverLogger.info('Bank sync finished after its timeout; counted as succeeded, transaction counts unknown (0 added, 0 updated)', {
+                    accountId: account.id,
+                    accountName: account.name
+                });
+            } else if (outcome.kind === 'quiet') {
+                recordAccountResult(account, 'synced', { added: 0, updated: 0 });
+                outcome.timer();
+                serverLogger.info('No new transactions for account', {
+                    accountId: account.id,
+                    accountName: account.name
+                });
+            } else {
+                const { failure, failureInfo } = outcome;
+                const errorMsg = failureInfo.safeMessage;
+                serverLogger.warn('runBankSync threw error', {
+                    accountId: account.id,
+                    accountName: account.name,
+                    error: failureInfo
+                });
+                accountsFailed++;
+                failedAccounts.push({
+                    id: account.id,
+                    name: account.name,
+                    error: failureInfo.code ? `${errorMsg} (${failureInfo.code})` : errorMsg,
+                    errorInfo: failureInfo
+                });
+                recordAccountResult(account, 'failed');
+                outcome.timer();
+                serverLogger.error('Error syncing bank for account', {
+                    accountId: account.id,
+                    accountName: account.name,
+                    error: failureInfo
+                });
+                logOwnStack(serverLogger, failure);
+            }
+        };
+
+        // A TIMED_OUT failure comes from the provider's 60 s limit inside
+        // @actual-app/api (not this file's withTimeout), so raising our own
+        // limit cannot help; one retry after the other accounts can. Never
+        // retried: any other code, and anything once the session is stuck. (#577)
+        const isRetryableTimeout = (outcome) =>
+            syncConfig.retryTimedOutAccounts && outcome.kind === 'failed' && !outcome.sessionStuck &&
+            outcome.failureInfo.code === 'TIMED_OUT';
+
         let sessionStuckAfterLoop = false;
+        const timedOut = []; // [account, first outcome] held back for the retry (#577)
         if (accounts && accounts.length > 0) {
             for (const [accountIndex, account] of accounts.entries()) {
                 accountsProcessed++;
-                let sessionStuck = false;
-                let lateBankSync = null; // 'ok' / 'failed' once a timed-out runBankSync settles (#284)
-                let lateBankError = null; // what it failed with
-                const accountTimer = serverLogger.startTimer(`account-sync-${account.id}`);
-                serverLogger.info(`Starting bank sync for account`, { 
-                    accountId: account.id,
-                    accountName: account.name 
-                });
-                try { //  Wrap runBankSync in try...catch
-                    serverLogger.debug('Calling runBankSync for account', {
+                const outcome = await attemptBankSync(account);
+                if (isRetryableTimeout(outcome)) {
+                    timedOut.push([account, outcome]);
+                    serverLogger.info('Bank sync timed out; it will be retried once at the end of the run', {
                         accountId: account.id,
                         accountName: account.name
                     });
-                    
-                    // Wrap runBankSync with timeout (60 seconds) to catch hung promises
-                    const bankCall = Promise.resolve(actual.runBankSync({ accountId: account.id }));
-                    bankCall.then(() => { lateBankSync = 'ok'; }, (err) => { lateBankSync = 'failed'; lateBankError = err; });
-                    const result = await withTimeout(bankCall, 60000, 'runBankSync', lateActualCalls);
-                    
-                    // Add a small delay to allow any background operations to complete
-                    // This works around a race condition in Actual API where runBankSync
-                    // can resolve before background sync operations fully complete
-                    await new Promise(resolve => setTimeout(resolve, 500));
-                    
-                    // The result carries transaction data and its shape depends on the
-                    // @actual-app/api version. Log only the two counts, the key names
-                    // and array lengths, never the result itself. (#391, #434)
-                    const counts = bankSyncCounts(result);
-                    serverLogger.debug('runBankSync result', {
-                        accountId: account.id,
-                        accountName: account.name,
-                        added: counts.added,
-                        updated: counts.updated,
-                        keys: result && typeof result === 'object' ? Object.keys(result) : [],
-                        lengths: describeResultLengths(result)
-                    });
-                    transactionsAdded += counts.added;
-                    transactionsUpdated += counts.updated;
-                    accountsSucceeded++;
-                    succeededAccounts.push(account.name);
-                    succeededAccountIds.push(account.id);
-                    recordAccountResult(account, 'synced', counts);
-                    const accountDuration = accountTimer();
-                    serverLogger.info('Bank sync completed for account', { 
-                        accountId: account.id,
-                        durationMs: accountDuration
-                    });
-                } catch (bankSyncError) { // catch bankSyncError
-                    // A timed-out runBankSync is still running in the one shared
-                    // session. Give it a phase timeout to finish before the next
-                    // account starts; if it does not, stop the loop. (#284)
-                    let failure = bankSyncError;
-                    if (bankSyncError instanceof PhaseTimeoutError) {
-                        sessionStuck = !(await lateActualCalls.drain(phaseTimeoutMs));
-                        // It finished during the drain and worked: the account
-                        // is fine, so do not report it failed. (#284)
-                        if (!sessionStuck && lateBankSync === 'ok') {
-                            accountsSucceeded++;
-                            succeededAccounts.push(account.name);
-                            succeededAccountIds.push(account.id);
-                            recordAccountResult(account, 'synced'); // late: counts unknown
-                            accountTimer();
-                            // Its result arrived after withTimeout gave up, so its
-                            // transaction counts are not known and add 0. (#391)
-                            serverLogger.info('Bank sync finished after its timeout; counted as succeeded, transaction counts unknown (0 added, 0 updated)', {
-                                accountId: account.id,
-                                accountName: account.name
-                            });
-                            continue;
-                        }
-                        // It finished during the drain and failed: report and
-                        // classify its real error (so a late "No new
-                        // transactions" still gets the #98 rule below), not the
-                        // timeout. (#284)
-                        if (!sessionStuck && lateBankSync === 'failed' && lateBankError) {
-                            failure = lateBankError;
-                        }
-                    }
-                    // The raw text is read here to recognise a healthy outcome and
-                    // goes no further: every record, the history row and the
-                    // notification get the classified safe text. (#438)
-                    const rawMsg = failure?.message || failure?.toString() || String(failure) || 'Unknown error';
-                    const failureInfo = classifyError(failure);
-                    const errorMsg = failureInfo.safeMessage;
-
-                    // "No new transactions" is a healthy outcome, not a failure -
-                    // count it as a success so a quiet linked account isn't reported
-                    // as failed. (#98)
-                    if (rawMsg && /no new transactions|no transactions found|nothing to sync/i.test(rawMsg)) {
-                        accountsSucceeded++;
-                        succeededAccounts.push(account.name);
-                        succeededAccountIds.push(account.id);
-                        recordAccountResult(account, 'synced', { added: 0, updated: 0 });
-                        accountTimer();
-                        serverLogger.info('No new transactions for account', {
-                            accountId: account.id,
-                            accountName: account.name
-                        });
-                        continue;
-                    }
-
-                    serverLogger.warn('runBankSync threw error', {
-                        accountId: account.id,
-                        accountName: account.name,
-                        error: failureInfo
-                    });
-                    accountsFailed++;
-                    failedAccounts.push({
-                        id: account.id,
-                        name: account.name,
-                        error: failureInfo.code ? `${errorMsg} (${failureInfo.code})` : errorMsg,
-                        errorInfo: failureInfo
-                    });
-                    recordAccountResult(account, 'failed');
-                    accountTimer();
-                    serverLogger.error('Error syncing bank for account', {
-                        accountId: account.id,
-                        accountName: account.name,
-                        error: failureInfo
-                    });
-                    logOwnStack(serverLogger, failure);
+                    continue;
                 }
-                if (sessionStuck) {
+                recordBankOutcome(account, outcome);
+                if (outcome.sessionStuck) {
                     for (const skipped of accounts.slice(accountIndex + 1)) {
                         accountsProcessed++;
                         accountsFailed++;
@@ -765,6 +795,36 @@ async function runSyncBank(server, options = {}) {
                     });
                     sessionStuckAfterLoop = true;
                     break;
+                }
+            }
+            // The one retry (#577). After a stuck session nothing is retried,
+            // and each held-back account keeps its first failure.
+            if (sessionStuckAfterLoop && timedOut.length > 0) {
+                serverLogger.warn('Skipped the timed-out bank sync retries: a bank sync is still running in the session', {
+                    skipped: timedOut.length
+                });
+            }
+            for (const [account, firstOutcome] of timedOut) {
+                if (sessionStuckAfterLoop) {
+                    recordBankOutcome(account, firstOutcome);
+                    continue;
+                }
+                serverLogger.info('Retrying timed-out bank sync for account', {
+                    accountId: account.id,
+                    accountName: account.name
+                });
+                const outcome = await attemptBankSync(account);
+                if (outcome.kind === 'failed') {
+                    serverLogger.info(outcome.failureInfo.code === 'TIMED_OUT'
+                        ? 'Bank sync timed out again on retry'
+                        : 'Bank sync failed on retry', { accountId: account.id, accountName: account.name });
+                } else {
+                    serverLogger.info('Bank sync succeeded on retry', { accountId: account.id, accountName: account.name });
+                }
+                recordBankOutcome(account, outcome);
+                if (outcome.sessionStuck) {
+                    serverLogger.error('A retried bank sync is still running; skipped the remaining retries');
+                    sessionStuckAfterLoop = true;
                 }
             }
         } else {
@@ -871,6 +931,10 @@ async function runSyncBank(server, options = {}) {
             cancelPendingRetry(name);
         }
         
+        // The previous run's failed accounts for notifyOnPartial (#578), read
+        // before this run is recorded. It never throws; null means unknown.
+        const previousRun = syncHistory?.getPreviousRunFailures ? syncHistory.getPreviousRunFailures(name) : null;
+
         // Record sync in history
         if (syncHistory) {
             syncHistory.recordSync({
@@ -933,7 +997,8 @@ async function runSyncBank(server, options = {}) {
                     errorCode: errorCode,
                     correlationId,
                     context: {},
-                    bypassThresholds: false
+                    bypassThresholds: false,
+                    previousRun
                 });
             } catch (notifyError) {
                 logger.error('Failed to send sync notification', { 

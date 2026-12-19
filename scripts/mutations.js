@@ -47,16 +47,16 @@ module.exports = [
         id: '169-bypass-ignored', ticket: '#169',
         desc: 'dashboard test notifications no longer bypass the gate',
         file: 'src/services/notificationService.js',
-        anchor: '      bypassThresholds || this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
-        mutant: '      this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
+        anchor: '      bypassThresholds || (!allowCloseOut(channel, entry) &&',
+        mutant: '      (!allowCloseOut(channel, entry) &&',
         tests: 'notificationService'
     },
     {
         id: '169-entry-tier-lost', ticket: '#169',
         desc: 'per-webhook-entry override ignored',
         file: 'src/services/notificationService.js',
-        anchor: '      entry?.notifyOnSuccess ??',
-        mutant: '      undefined ??',
+        anchor: 'return entry?.[key] ?? this.config[channel]?.[key]',
+        mutant: 'return this.config[channel]?.[key]',
         tests: 'notificationService'
     },
 
@@ -218,7 +218,7 @@ module.exports = [
         id: '169-warn-on-success', ticket: '#169',
         desc: 'enabledChannelCount ignores the status gate, warning on every successful sync',
         file: 'src/services/notificationService.js',
-        anchor: "          const level = this.enabledChannelCount(allow) > 0 ? 'warn' : 'debug';",
+        anchor: "          const level = this.enabledChannelCount(allowAny) > 0 ? 'warn' : 'debug';",
         mutant: "          const level = this.enabledChannelCount() > 0 ? 'warn' : 'debug';",
         tests: 'notificationService'
     },
@@ -1075,16 +1075,16 @@ module.exports = [
         id: '284-stuck-loop-continues', ticket: '#284',
         desc: 'the account loop carries on after a bank sync that never settles',
         file: 'src/syncService.js',
-        anchor: '                if (sessionStuck) {',
-        mutant: '                if (false) {',
+        anchor: '                if (outcome.sessionStuck) {\n                    for (const skipped',
+        mutant: '                if (false) {\n                    for (const skipped',
         tests: 'syncQueue'
     },
     {
         id: '284-final-sync-overlaps', ticket: '#284',
         desc: 'a stuck bank sync no longer skips the final file sync and schedule alerts, so they overlap it',
         file: 'src/syncService.js',
-        anchor: '        if (sessionStuckAfterLoop) {',
-        mutant: '        if (false) {',
+        anchor: '\n        if (sessionStuckAfterLoop) {',
+        mutant: '\n        if (false) {',
         tests: 'syncQueue'
     },
     {
@@ -1096,12 +1096,119 @@ module.exports = [
         tests: 'syncQueue'
     },
     {
-        id: '284-late-success-double-counted', ticket: '#284',
-        desc: 'a bank sync that succeeds during the drain is counted succeeded and then also failed',
+        // Since #577 an outcome is recorded in one place (recordBankOutcome), so
+        // a late success can no longer be counted twice; the remaining risk is
+        // that it falls through to the failure path.
+        id: '284-late-success-falls-through', ticket: '#284',
+        desc: 'a bank sync that succeeds during the drain falls through and is classified as failed',
         file: 'src/syncService.js',
-        anchor: "                                accountName: account.name\n                            });\n                            continue;\n                        }\n                        // It finished during the drain and failed",
-        mutant: "                                accountName: account.name\n                            });\n                        }\n                        // It finished during the drain and failed",
+        anchor: "return { kind: 'synced', counts: null, late: true, sessionStuck, timer };",
+        mutant: 'void 0;',
         tests: 'syncLateBankSync'
+    },
+    {
+        id: '577-timeout-never-retried', ticket: '#577',
+        desc: 'a TIMED_OUT bank sync is reported failed without the one retry',
+        file: 'src/syncService.js',
+        anchor: "outcome.failureInfo.code === 'TIMED_OUT';",
+        mutant: "outcome.failureInfo.code === 'NEVER';",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '578-delivered-failure-ignored', ticket: '#578',
+        desc: 'a delivered Sync Failed is not remembered, so the same partial after it stays silent',
+        file: 'src/services/notificationService.js',
+        anchor: "if (!bypassThresholds) this.lastDeliveredStatus[serverName] = status;",
+        mutant: "void 0;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-names-skipped', ticket: '#578',
+        desc: 'the close-out names every previously failed account, also one skipped in this run',
+        file: 'src/services/notificationService.js',
+        anchor: "const recovered = (previousFailed || []).filter(a => syncedIds.has(a.id));",
+        mutant: "const recovered = previousFailed || [];",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-changed-ignored', ticket: '#578',
+        desc: 'notifyOnPartial changed never suppresses, so an unchanged partial repeats every run',
+        file: 'src/services/notificationService.js',
+        anchor: "if (partialMode === 'changed' && !partialChanged) return false;",
+        mutant: "void 0;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-sets-compared-by-name', ticket: '#578',
+        desc: 'failed sets are compared by account name, so a rename counts as a change',
+        file: 'src/services/notificationService.js',
+        anchor: "sameIdSet(previousFailed.map(a => a.id), failedAccounts.map(a => a.id))",
+        mutant: "sameIdSet(previousFailed.map(a => a.name), failedAccounts.map(a => a.name))",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-and-success-both-sent', ticket: '#578',
+        desc: 'a destination getting the close-out also gets the normal success',
+        file: 'src/services/notificationService.js',
+        anchor: "bypassThresholds || (!allowCloseOut(channel, entry) &&",
+        mutant: "bypassThresholds || (true &&",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-closeout-lost-to-muted-return', ticket: '#578',
+        desc: 'the all-channels-muted early return ignores the close-out',
+        file: 'src/services/notificationService.js',
+        anchor: "const allowAny = (channel, entry) => allow(channel, entry) || allowCloseOut(channel, entry);",
+        mutant: "const allowAny = allow;",
+        tests: 'notificationService'
+    },
+    {
+        id: '578-failure-row-is-previous-run', ticket: '#578',
+        desc: 'a failure row counts as the previous run, losing the close-out after partial, failure, success',
+        file: 'src/services/syncHistory.js',
+        anchor: "status IN ('success', 'partial')",
+        mutant: "status IN ('success', 'partial', 'failure')",
+        tests: 'syncHistory'
+    },
+    {
+        id: '578-previous-run-not-passed', ticket: '#578',
+        desc: 'runSyncBank never reads the previous run, so changed always sends',
+        file: 'src/syncService.js',
+        anchor: "const previousRun = syncHistory?.getPreviousRunFailures ? syncHistory.getPreviousRunFailures(name) : null;",
+        mutant: "const previousRun = null;",
+        tests: 'syncLateBankSync'
+    },
+    {
+        id: '577-retry-decided-before-drain', ticket: '#577',
+        desc: 'the retry reads the pre-drain PHASE_TIMEOUT, so the real (late) TIMED_OUT is never retried',
+        file: 'src/syncService.js',
+        anchor: "failure = lateBankError;",
+        mutant: "failure = bankSyncError;",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-retried-account-double-counted', ticket: '#577',
+        desc: 'the first timeout is recorded before the retry, so a recovered account is also failed',
+        file: 'src/syncService.js',
+        anchor: "                const outcome = await attemptBankSync(account);\n                if (outcome.kind === 'failed') {",
+        mutant: "                recordBankOutcome(account, firstOutcome);\n                const outcome = await attemptBankSync(account);\n                if (outcome.kind === 'failed') {",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-retry-after-stuck', ticket: '#577',
+        desc: 'timed-out accounts are retried even though a bank sync is stuck in the session',
+        file: 'src/syncService.js',
+        anchor: "                if (sessionStuckAfterLoop) {\n                    recordBankOutcome(account, firstOutcome);",
+        mutant: "                if (false) {\n                    recordBankOutcome(account, firstOutcome);",
+        tests: 'syncTimeoutRetry'
+    },
+    {
+        id: '577-stuck-retry-not-flagged', ticket: '#577',
+        desc: 'a retry that leaves the session stuck lets the final file sync and the other retries run',
+        file: 'src/syncService.js',
+        anchor: "                    serverLogger.error('A retried bank sync is still running; skipped the remaining retries');\n                    sessionStuckAfterLoop = true;",
+        mutant: "                    serverLogger.error('A retried bank sync is still running; skipped the remaining retries');",
+        tests: 'syncTimeoutRetry'
     },
     {
         id: '284-stuck-final-sync-runs', ticket: '#284',
@@ -4233,8 +4340,8 @@ module.exports = [
         id: '392-counts-not-passed', ticket: '#392',
         desc: 'notifySync does not pass the run counts to the gate, so activity_only never sends a success',
         file: 'src/services/notificationService.js',
-        anchor: 'this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated });',
-        mutant: 'this.shouldNotifyChannel(channel, status, entry);',
+        anchor: 'this.shouldNotifyChannel(channel, status, entry, { transactionsAdded, transactionsUpdated }, partialChanged)',
+        mutant: 'this.shouldNotifyChannel(channel, status, entry, undefined, partialChanged)',
         tests: 'notificationService'
     },
     {
