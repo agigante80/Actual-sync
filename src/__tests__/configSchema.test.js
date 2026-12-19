@@ -93,6 +93,7 @@ describe('config schema reconciliation (#116)', () => {
             const config = baseConfig();
             config.servers[0].sync = { retryTimedOutAccounts: 'yes' };
             expect(validates(config)).toBe(false);
+            expect(() => new ConfigLoader().validateConfig(config, schema)).toThrow(/retryTimedOutAccounts/);
         });
     });
 
