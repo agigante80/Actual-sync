@@ -27,6 +27,13 @@ const { EventEmitter } = require('events');
 
 jest.setTimeout(60000);
 
+/** Wait for `promise`, but at most `ms`; the timer is cleared either way. */
+function capped(promise, ms) {
+    let timer;
+    return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })])
+        .finally(() => clearTimeout(timer));
+}
+
 const PAYEE = 'SENTINEL_PAYEE';
 const AMOUNT = '-12345';
 // Low entropy on purpose: a random-looking literal trips secret scanners.
@@ -60,7 +67,7 @@ function found(text, names = Object.keys(SECRETS)) {
 
 describe('sentinel values stay out of every sink (#450)', () => {
     let tmp, logDir, dataDir, consoleOut, broadcasts, syslogMsgs, udp, udpPort;
-    let streams, outgoing, spies, httpSpies, socketSpy, clients;
+    let streams, rotations, outgoing, spies, httpSpies, socketSpy, clients;
 
     beforeEach(async () => {
         jest.resetModules();
@@ -71,6 +78,7 @@ describe('sentinel values stay out of every sink (#450)', () => {
         broadcasts = [];
         syslogMsgs = [];
         streams = [];
+        rotations = [];
         clients = [];
         outgoing = []; // { host, path, body } of every http(s) request the code made
 
@@ -133,13 +141,21 @@ describe('sentinel values stay out of every sink (#450)', () => {
         httpSpies.forEach(s => s.mockRestore());
         socketSpy.mockRestore();
         clients.forEach((c) => { try { c.close(); } catch { /* already closed */ } });
-        streams.forEach((st) => { try { st.end(); } catch { /* already ended */ } });
+        await capped(Promise.all(rotations), 15000);
+        // rotating-file-stream v4 finishes in-flight writes and rotations in
+        // _final, after end() returns, and can still write into logs/ then. Wait
+        // for 'finish' (capped) before removing the folder: a fixed retry window
+        // alone ran out on slow CI runners (ENOTEMPTY, #541).
+        await Promise.all(streams.map(st => capped(new Promise((done) => {
+            st.once('finish', done); st.once('close', done); st.once('error', done);
+            if (st.writableFinished || st.destroyed) done();
+            else { try { st.end(); } catch { done(); } }
+        }), 5000)));
         spies.forEach(s => s.mockRestore());
         jest.dontMock('@actual-app/api');
         jest.dontMock('rotating-file-stream');
         await new Promise(resolve => udp.close(resolve));
-        // st.end() finishes asynchronously, so a rotated or gzip file can still
-        // land in logs/ while this runs (ENOTEMPTY seen in CI). Retry the removal.
+        // Retry the removal too, for anything else still closing.
         fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
 
@@ -155,11 +171,16 @@ describe('sentinel values stay out of every sink (#450)', () => {
     /** Rotate every open stream (this gzips the live file), then read live and rotated files. */
     async function readLogFiles() {
         for (const s of streams) {
-            await new Promise((resolve) => {
-                const timer = setTimeout(resolve, 5000);
-                s.once('rotated', () => { clearTimeout(timer); resolve(); });
-                s.rotate();
+            // A rotation is done at the 'open' after 'rotated': rotating-file-stream
+            // v4 emits 'rotated' and only then reopens the live file. _final does not
+            // wait for a manual rotate(), and removing logs/ before that reopen fails
+            // it with ENOENT on a slow runner (#541). Kept so afterEach can wait too.
+            const rotated = new Promise((resolve) => {
+                s.once('rotated', () => s.once('open', resolve)); s.once('error', resolve);
             });
+            rotations.push(rotated);
+            s.rotate();
+            await capped(rotated, 5000);
         }
         // rotating-file-stream gzips in place: the rotated file keeps its .log name, so
         // compression is recognised by the gzip magic bytes, not by an extension.
