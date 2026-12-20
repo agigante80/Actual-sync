@@ -721,7 +721,8 @@ async function runSyncBank(server, options = {}) {
                 const accountDuration = outcome.timer();
                 serverLogger.info('Bank sync completed for account', {
                     accountId: account.id,
-                    durationMs: accountDuration
+                    durationMs: accountDuration,
+                    elapsedMs: outcome.elapsedMs
                 });
             } else if (outcome.kind === 'synced') {
                 recordAccountResult(account, 'synced'); // late: counts unknown
@@ -730,14 +731,16 @@ async function runSyncBank(server, options = {}) {
                 // transaction counts are not known and add 0. (#391)
                 serverLogger.info('Bank sync finished after its timeout; counted as succeeded, transaction counts unknown (0 added, 0 updated)', {
                     accountId: account.id,
-                    accountName: account.name
+                    accountName: account.name,
+                    elapsedMs: outcome.elapsedMs
                 });
             } else if (outcome.kind === 'quiet') {
                 recordAccountResult(account, 'synced', { added: 0, updated: 0 });
                 outcome.timer();
                 serverLogger.info('No new transactions for account', {
                     accountId: account.id,
-                    accountName: account.name
+                    accountName: account.name,
+                    elapsedMs: outcome.elapsedMs
                 });
             } else {
                 const { failure, failureInfo } = outcome;
