@@ -1102,7 +1102,7 @@ module.exports = [
         id: '284-late-success-falls-through', ticket: '#284',
         desc: 'a bank sync that succeeds during the drain falls through and is classified as failed',
         file: 'src/syncService.js',
-        anchor: "return { kind: 'synced', counts: null, late: true, sessionStuck, timer };",
+        anchor: "return { kind: 'synced', counts: null, late: true, sessionStuck, timer, elapsedMs: elapsed() };",
         mutant: 'void 0;',
         tests: 'syncLateBankSync'
     },
@@ -1110,8 +1110,8 @@ module.exports = [
         id: '577-timeout-never-retried', ticket: '#577',
         desc: 'a TIMED_OUT bank sync is reported failed without the one retry',
         file: 'src/syncService.js',
-        anchor: "outcome.failureInfo.code === 'TIMED_OUT';",
-        mutant: "outcome.failureInfo.code === 'NEVER';",
+        anchor: "outcome.failureInfo.code === 'TIMED_OUT' && outcome.elapsedMs",
+        mutant: "outcome.failureInfo.code === 'NEVER' && outcome.elapsedMs",
         tests: 'syncTimeoutRetry'
     },
     {

@@ -25,6 +25,9 @@ RUN npm ci --omit=dev
 # Copy source code
 COPY . .
 
+# TEST BUILD ONLY (#565): single-account SimpleFIN limit 60 s -> 300 s.
+RUN sh scripts/patch-simplefin-timeout.sh
+
 # Stage 2: Production image
 FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
 

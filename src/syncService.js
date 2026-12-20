@@ -85,6 +85,12 @@ function formatNextSync(nextInvocation) {
 
 const { setCrashLogger } = require('./lib/crashHandlers');
 
+// TEST BUILD (#565), branch test/sf300-565, never merged: see
+// scripts/patch-simplefin-timeout.sh.
+// Jest keeps 60 s: the existing timeout tests advance fake timers by it.
+const TEST_BANK_SYNC_TIMEOUT_MS = process.env.JEST_WORKER_ID ? 60000 : 310000;
+const TEST_NO_RETRY_AFTER_MS = 250000;
+
 /**
  * Convert cron schedule to human-readable format
  * @param {string} cron - Cron expression (e.g., "0 5 * * 2")
@@ -631,6 +637,8 @@ async function runSyncBank(server, options = {}) {
             let lateBankSync = null; // 'ok' / 'failed' once a timed-out runBankSync settles (#284)
             let lateBankError = null; // what it failed with
             const timer = serverLogger.startTimer(`account-sync-${account.id}`);
+            const startedAt = Date.now(); // TEST BUILD (#565): elapsedMs on every outcome
+            const elapsed = () => Date.now() - startedAt;
             serverLogger.info(`Starting bank sync for account`, {
                 accountId: account.id,
                 accountName: account.name
@@ -641,10 +649,12 @@ async function runSyncBank(server, options = {}) {
                     accountName: account.name
                 });
 
-                // Wrap runBankSync with timeout (60 seconds) to catch hung promises
+                // TEST BUILD (#565): 310 s, just above the 300 s this build gives
+                // @actual-app/api (scripts/patch-simplefin-timeout.sh), so the
+                // API's own limit is the one that fires.
                 const bankCall = Promise.resolve(actual.runBankSync({ accountId: account.id }));
                 bankCall.then(() => { lateBankSync = 'ok'; }, (err) => { lateBankSync = 'failed'; lateBankError = err; });
-                const result = await withTimeout(bankCall, 60000, 'runBankSync', lateActualCalls);
+                const result = await withTimeout(bankCall, TEST_BANK_SYNC_TIMEOUT_MS, 'runBankSync', lateActualCalls);
 
                 // Add a small delay to allow any background operations to complete
                 // This works around a race condition in Actual API where runBankSync
@@ -663,7 +673,7 @@ async function runSyncBank(server, options = {}) {
                     keys: result && typeof result === 'object' ? Object.keys(result) : [],
                     lengths: describeResultLengths(result)
                 });
-                return { kind: 'synced', counts, late: false, sessionStuck, timer };
+                return { kind: 'synced', counts, late: false, sessionStuck, timer, elapsedMs: elapsed() };
             } catch (bankSyncError) {
                 // A timed-out runBankSync is still running in the one shared
                 // session. Give it a phase timeout to finish before the next
@@ -674,7 +684,7 @@ async function runSyncBank(server, options = {}) {
                     // It finished during the drain and worked: the account
                     // is fine, so do not report it failed. (#284)
                     if (!sessionStuck && lateBankSync === 'ok') {
-                        return { kind: 'synced', counts: null, late: true, sessionStuck, timer };
+                        return { kind: 'synced', counts: null, late: true, sessionStuck, timer, elapsedMs: elapsed() };
                     }
                     // It finished during the drain and failed: report and
                     // classify its real error (so a late "No new
@@ -692,9 +702,9 @@ async function runSyncBank(server, options = {}) {
                 // count it as a success so a quiet linked account isn't reported
                 // as failed. (#98)
                 if (rawMsg && /no new transactions|no transactions found|nothing to sync/i.test(rawMsg)) {
-                    return { kind: 'quiet', sessionStuck, timer };
+                    return { kind: 'quiet', sessionStuck, timer, elapsedMs: elapsed() };
                 }
-                return { kind: 'failed', failure, failureInfo: classifyError(failure), sessionStuck, timer };
+                return { kind: 'failed', failure, failureInfo: classifyError(failure), sessionStuck, timer, elapsedMs: elapsed() };
             }
         };
 
@@ -735,6 +745,7 @@ async function runSyncBank(server, options = {}) {
                 serverLogger.warn('runBankSync threw error', {
                     accountId: account.id,
                     accountName: account.name,
+                    elapsedMs: outcome.elapsedMs,
                     error: failureInfo
                 });
                 accountsFailed++;
@@ -759,10 +770,14 @@ async function runSyncBank(server, options = {}) {
         // @actual-app/api (not this file's withTimeout), so raising our own
         // limit cannot help; one retry after the other accounts can. Never
         // retried: any other code, and anything once the session is stuck. (#577)
+        // TEST BUILD (#565): a TIMED_OUT that used most of the 300 s is a real
+        // hang, and a retry would cost another 5 minutes, so it is not retried.
+        // A fast TIMED_OUT (any SimpleFIN error is reported as one) still is.
         const isRetryableTimeout = (outcome) =>
             syncConfig.retryTimedOutAccounts && outcome.kind === 'failed' && !outcome.sessionStuck &&
-            outcome.failureInfo.code === 'TIMED_OUT';
+            outcome.failureInfo.code === 'TIMED_OUT' && outcome.elapsedMs < TEST_NO_RETRY_AFTER_MS;
 
+        serverLogger.info('TEST BUILD #565: single-account SimpleFIN bank sync limit is 300 s (normally 60 s)');
         let sessionStuckAfterLoop = false;
         const timedOut = []; // [account, first outcome] held back for the retry (#577)
         if (accounts && accounts.length > 0) {
@@ -773,7 +788,8 @@ async function runSyncBank(server, options = {}) {
                     timedOut.push([account, outcome]);
                     serverLogger.info('Bank sync timed out; it will be retried once at the end of the run', {
                         accountId: account.id,
-                        accountName: account.name
+                        accountName: account.name,
+                        elapsedMs: outcome.elapsedMs
                     });
                     continue;
                 }
@@ -817,9 +833,9 @@ async function runSyncBank(server, options = {}) {
                 if (outcome.kind === 'failed') {
                     serverLogger.info(outcome.failureInfo.code === 'TIMED_OUT'
                         ? 'Bank sync timed out again on retry'
-                        : 'Bank sync failed on retry', { accountId: account.id, accountName: account.name });
+                        : 'Bank sync failed on retry', { accountId: account.id, accountName: account.name, elapsedMs: outcome.elapsedMs });
                 } else {
-                    serverLogger.info('Bank sync succeeded on retry', { accountId: account.id, accountName: account.name });
+                    serverLogger.info('Bank sync succeeded on retry', { accountId: account.id, accountName: account.name, elapsedMs: outcome.elapsedMs });
                 }
                 recordBankOutcome(account, outcome);
                 if (outcome.sessionStuck) {

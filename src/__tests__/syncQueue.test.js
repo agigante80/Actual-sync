@@ -234,7 +234,7 @@ describe('runSyncBank bounds every Actual API call (#272)', () => {
         const raw = body[0].match(/\bactual\.\w+/g) || [];
         expect(raw).toEqual(['actual.runBankSync']);
         expect(body[0]).toMatch(/const bankCall = Promise\.resolve\(actual\.runBankSync\(/);
-        expect(body[0]).toMatch(/withTimeout\(bankCall, 60000, 'runBankSync'/);
+        expect(body[0]).toMatch(/withTimeout\(bankCall, TEST_BANK_SYNC_TIMEOUT_MS, 'runBankSync'/);
     });
 
     test('routes the calls through timedActual with the configured timeout', () => {
@@ -266,7 +266,7 @@ describe('runSyncBank bounds every Actual API call (#272)', () => {
 
     test('timed-out calls are tracked, drained before the slot is released, and checked before init', () => {
         expect(body[0]).toMatch(/timedActual\(actual, phaseTimeoutMs, lateActualCalls\)/);
-        expect(body[0]).toMatch(/withTimeout\(bankCall, 60000, 'runBankSync', lateActualCalls/);
+        expect(body[0]).toMatch(/withTimeout\(bankCall, TEST_BANK_SYNC_TIMEOUT_MS, 'runBankSync', lateActualCalls/);
         const busyCheck = body[0].indexOf('await prepareSession({');
         const init = body[0].indexOf('await api.init(');
         expect(busyCheck).toBeGreaterThan(-1);
