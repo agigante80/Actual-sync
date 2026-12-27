@@ -69,8 +69,10 @@ public batched `runBankSync`. Once that is released, actual-sync moves to the pu
 
 ## Consequences
 
-- One SimpleFIN request per run, within the SimpleFIN quota, and that request gets the 300 s array
-  limit instead of the 60 s single-account limit.
+- One SimpleFIN request per run, plus at most one batched retry when accounts time out (#577), and
+  each request gets the 300 s array limit instead of the 60 s single-account limit. The request
+  count no longer grows with the number of accounts; staying within the 24 a day still depends on
+  the schedule (a cron that runs more than 12 times a day can exceed it with retries).
 - Per-account results, history, dashboard rows and `failedAccounts` notifications keep working.
 - An `@actual-app/api` upgrade that renames or removes the handler fails the contract test; at run
   time the fallback to per-account requests keeps sync working.

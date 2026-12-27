@@ -773,10 +773,13 @@ async function runSyncBank(server, options = {}) {
         // when our guard fires. Returns { unavailable: true } when the handler
         // is missing, else { outcomes: Map(id -> outcome), sessionStuck }.
         const attemptSimpleFinBatch = async (batchAccounts) => {
-            const ids = batchAccounts.map(a => a.id);
             // An empty ids array makes the handler sync EVERY SimpleFIN account
-            // in the budget, also those this run does not cover: never send one.
-            if (ids.length === 0) return { outcomes: new Map(), sessionStuck: false };
+            // in the budget, also those this run does not cover. Both callers
+            // guarantee at least one id: the account loop calls this only on
+            // reaching a SimpleFIN account, the retry only with batchRetry
+            // non-empty. Those call sites are the guard (mutation
+            // 598-empty-batch-sent); a second check here could not be tested.
+            const ids = batchAccounts.map(a => a.id);
             if (typeof actualLib?.send !== 'function') return { unavailable: true };
             // startTimer returns a no-op when logging.performance is off (the
             // default), so keep a clock of our own for elapsedMs.
@@ -853,36 +856,43 @@ async function runSyncBank(server, options = {}) {
             const simpleFinAccounts = syncConfig.batchSimpleFin
                 ? accounts.filter(a => a.account_sync_source === 'simpleFin')
                 : [];
-            // With no SimpleFIN account (or batchSimpleFin off) this returns at
-            // once: the empty-ids guard inside is the only one, and it is tested.
-            const batch = await attemptSimpleFinBatch(simpleFinAccounts);
-            if (batch.unavailable) {
-                serverLogger.warn('SimpleFIN batch sync unavailable; using one request per account', {
-                    batchAccounts: simpleFinAccounts.length
-                });
-            } else {
-                batchOutcomes = batch.outcomes;
-            }
-            if (batch.sessionStuck) {
-                // The batch never settled: record its accounts as failed and
-                // skip every other account, retry and the final sync (#284).
-                let skippedCount = 0;
-                for (const account of accounts) {
-                    accountsProcessed++;
-                    if (batchOutcomes.has(account.id)) {
-                        recordBankOutcome(account, batchOutcomes.get(account.id));
+            const batchIds = new Set(simpleFinAccounts.map(a => a.id));
+            let batchSent = false;
+            for (const [accountIndex, account] of accounts.entries()) {
+                // The batch runs when the loop reaches the first SimpleFIN
+                // account, so accounts before it sync exactly as they did
+                // before #598, even if the batch then gets stuck.
+                if (!batchSent && batchIds.has(account.id)) {
+                    batchSent = true;
+                    const batch = await attemptSimpleFinBatch(simpleFinAccounts);
+                    if (batch.unavailable) {
+                        serverLogger.warn('SimpleFIN batch sync unavailable; using one request per account', {
+                            batchAccounts: simpleFinAccounts.length
+                        });
                     } else {
-                        recordSkippedAccount(account);
-                        skippedCount++;
+                        batchOutcomes = batch.outcomes;
+                    }
+                    if (batch.sessionStuck) {
+                        // The batch never settled: record its accounts as failed
+                        // and skip every later account, retry and the final
+                        // sync (#284).
+                        let skippedCount = 0;
+                        for (const rest of accounts.slice(accountIndex)) {
+                            accountsProcessed++;
+                            if (batchOutcomes.has(rest.id)) {
+                                recordBankOutcome(rest, batchOutcomes.get(rest.id));
+                            } else {
+                                recordSkippedAccount(rest);
+                                skippedCount++;
+                            }
+                        }
+                        serverLogger.error('A timed-out SimpleFIN batch sync is still running; skipped the other accounts', {
+                            skipped: skippedCount
+                        });
+                        sessionStuckAfterLoop = true;
+                        break;
                     }
                 }
-                serverLogger.error('A timed-out SimpleFIN batch sync is still running; skipped the other accounts', {
-                    skipped: skippedCount
-                });
-                sessionStuckAfterLoop = true;
-            }
-            for (const [accountIndex, account] of accounts.entries()) {
-                if (sessionStuckAfterLoop) break;
                 accountsProcessed++;
                 const outcome = batchOutcomes.get(account.id) || await attemptBankSync(account);
                 if (isRetryableTimeout(outcome)) {

@@ -172,6 +172,20 @@ describe('SimpleFIN batch sync (#598)', () => {
         expect(batchCalls(actual)).toHaveLength(1); // no retry after a stuck session
     });
 
+    test('accounts before the first SimpleFIN account sync even when the batch gets stuck', async () => {
+        const { recorded, actual } = await runSync(['G', 'A', 'H', 'B'], { G: () => ok(2), H: () => ok() }, drive(320), {
+            sources: { A: 'simpleFin', B: 'simpleFin' },
+            send: () => new Promise(() => {})
+        });
+        expect(bankCalls(actual)).toEqual(['G']);
+        expect(batchCalls(actual)).toEqual([['A', 'B']]);
+        expect(recorded.accountResults.map(r => [r.id, r.status])).toEqual([
+            ['G', 'synced'], ['A', 'failed'], ['H', 'failed'], ['B', 'failed']
+        ]);
+        expect(recorded.status).toBe('partial');
+        expect(recorded.accountsFailed).toBe(3);
+    });
+
     test('handler message text and internal stacks never reach a log line', async () => {
         const { loggers } = await runSync(['A', 'B'], {}, drive(), {
             sources: SF,

@@ -1118,8 +1118,8 @@ module.exports = [
         id: '598-empty-batch-sent', ticket: '#598',
         desc: 'a server with no SimpleFIN accounts still calls the batch handler, whose empty ids sync every SimpleFIN account',
         file: 'src/syncService.js',
-        anchor: 'if (ids.length === 0) return { outcomes: new Map(), sessionStuck: false };',
-        mutant: 'void 0;',
+        anchor: 'if (!batchSent && batchIds.has(account.id)) {',
+        mutant: 'if (!batchSent) {',
         tests: 'syncSimpleFinBatch'
     },
     {
