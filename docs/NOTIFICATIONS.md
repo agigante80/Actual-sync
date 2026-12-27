@@ -38,7 +38,7 @@ the per-account outcome, on **both** success and failure:
   the run. It appears only when at least one count is nonzero, so a quiet sync
   looks exactly as it did before the line existed. The counts come from Actual
   itself (`runBankSync`, `@actual-app/api` 26.11.0 or later). An account whose
-  bank sync finished after its 60 s timeout adds 0, because its result arrived
+  bank sync finished after its timeout (60 s, or 310 s for the SimpleFIN batch) adds 0, because its result arrived
   too late to be read. The numbers are Actual's own, so they can differ from
   what the bank shows: a split transaction counts its parent plus each part,
   and a newly linked account's first sync includes its starting-balance
@@ -46,7 +46,8 @@ the per-account outcome, on **both** success and failure:
 - **✅ Synced**: each bank-linked account that synced, with its own count:
   `Account 1: 5 new transactions`, `Account 2: no new transactions`,
   `Account 3: 1 new transaction, 2 updated` (`, M updated` only when M is above
-  0). An account whose bank sync finished after its 60 s timeout reads
+  0). An account whose bank sync finished after its timeout (60 s, or 310 s for
+  the SimpleFIN batch) reads
   `synced, count unknown`, because its result arrived too late to be read; it is
   never shown as `no new transactions`. On Slack and Discord a long list is cut
   with `…and N more`.
