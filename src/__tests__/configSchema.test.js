@@ -97,6 +97,25 @@ describe('config schema reconciliation (#116)', () => {
         });
     });
 
+    describe('sync.batchSimpleFin is described in the schema (#598)', () => {
+        test('true, false and absent validate globally and per server', () => {
+            for (const value of [true, false, undefined]) {
+                const config = baseConfig();
+                config.sync = { ...config.sync, batchSimpleFin: value };
+                config.servers[0].sync = value === undefined ? {} : { batchSimpleFin: !value };
+                if (value === undefined) delete config.sync.batchSimpleFin;
+                expect(validates(config)).toBe(true);
+            }
+        });
+
+        test('a non-boolean is rejected', () => {
+            const config = baseConfig();
+            config.servers[0].sync = { batchSimpleFin: 'yes' };
+            expect(validates(config)).toBe(false);
+            expect(() => new ConfigLoader().validateConfig(config, schema)).toThrow(/batchSimpleFin/);
+        });
+    });
+
     describe('notifications.webhooks.telegram is described in the schema', () => {
         test('a valid telegram webhook entry validates', () => {
             const config = baseConfig({

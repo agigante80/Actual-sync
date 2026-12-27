@@ -261,6 +261,21 @@ the dashboard and every notification, so the three never disagree (#438):
   the Telegram error replies carry the classified text. A one-time migration
   (`PRAGMA user_version = 1`) rewrote older rows to their category text.
 
+### SimpleFIN batch sync messages
+
+With `sync.batchSimpleFin` on (the default, #598), a sync logs these lines
+around its one batched SimpleFIN request:
+
+| Message | Level | Fields |
+|---|---|---|
+| `Starting SimpleFIN batch sync` | INFO | `batchAccounts` (accounts in the request) |
+| `SimpleFIN batch sync finished` | INFO | `batchAccounts`, `batchFailed` (accounts that failed), `elapsedMs` |
+| `SimpleFIN batch sync failed for account` | WARN | `accountId`, `error` (the classified failure, as for any account) |
+| `Retrying timed-out SimpleFIN accounts in one batched request` | INFO | `batchAccounts` |
+| `SimpleFIN batch sync unavailable; using one request per account` | WARN | `batchAccounts`; the installed `@actual-app/api` has no batch handler |
+| `A timed-out SimpleFIN batch sync is still running; skipped the other accounts` | ERROR | `skipped` |
+| `A retried SimpleFIN batch sync is still running; skipped the remaining retries` | ERROR | none |
+
 ### Startup record groups
 
 `sys_startup` (#443) is written once, after every sink is attached, through
@@ -273,7 +288,7 @@ the dashboard and every notification, so the three never disagree (#438):
 | time | `timezone`, `utcOffset` (`+01:00`; cron schedules use this zone) |
 | logging | `logLevel`, `actualApiVerbose`, `sinks` (`console`, `file`, `syslog`, `websocket`), `customLogDir`, `customDataDir` (booleans, never paths), `retentionDays` (`null` when file logging is off). `sinks` lists configured sinks, not reached ones: `websocket` is listed when the dashboard is enabled, even before a client connects |
 | privacy | `actualApiVerbose`, `includeAccountNames` (the effective value the logger gate uses) |
-| sync | `serverCount`, `cronSchedules` (unique cron strings), `timeouts.phaseTimeoutSeconds`, `timeouts.retryTimedOutAccounts` |
+| sync | `serverCount`, `cronSchedules` (unique cron strings), `timeouts.phaseTimeoutSeconds`, `timeouts.retryTimedOutAccounts`, `timeouts.batchSimpleFin` |
 | channels | `channelsEnabled.{email,telegram,slack,discord,webhook,ntfy}` (booleans) |
 | dashboard | `dashboardEnabled`, `dashboardBind` (`host:port`), `dashboardAuth` (`none`, `basic`, `token`), `tls` |
 | config | `configSchemaVersion` (an integer in `startupRecord.js`, bumped when `config.schema.json` changes; never a hash of values) |
