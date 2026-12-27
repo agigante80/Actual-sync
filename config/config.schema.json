@@ -201,6 +201,10 @@
                 "type": "boolean",
                 "description": "Retry once, at the end of the run, each account whose bank sync failed with TIMED_OUT, for this server (#577)"
               },
+              "batchSimpleFin": {
+                "type": "boolean",
+                "description": "Sync this server's SimpleFIN accounts in one batched request per run instead of one per account (#598)"
+              },
               "maxRetries": {
                 "type": "integer",
                 "description": "Maximum number of retry attempts for this server",
@@ -279,7 +283,12 @@
         },
         "retryTimedOutAccounts": {
           "type": "boolean",
-          "description": "Retry once, at the end of the run, each account whose bank sync failed with TIMED_OUT. The 60 second limit behind TIMED_OUT is inside @actual-app/api, so a retry is the only remedy (#577)",
+          "description": "Retry once, at the end of the run, each account whose bank sync failed with TIMED_OUT. The limit behind TIMED_OUT is inside @actual-app/api (300 seconds for the SimpleFIN batch, 60 seconds for one account), so a retry is the only remedy. Timed-out SimpleFIN accounts are retried together in one batched request (#577, #598)",
+          "default": true
+        },
+        "batchSimpleFin": {
+          "type": "boolean",
+          "description": "Sync all SimpleFIN accounts of a server in one batched request per run (300 second limit) instead of one request per account (60 seconds each). SimpleFIN expects 24 requests a day or fewer; false restores one request per account (#598)",
           "default": true
         },
         "maxRetries": {

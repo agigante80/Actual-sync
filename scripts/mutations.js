@@ -1115,6 +1115,38 @@ module.exports = [
         tests: 'syncTimeoutRetry'
     },
     {
+        id: '598-empty-batch-sent', ticket: '#598',
+        desc: 'a server with no SimpleFIN accounts still calls the batch handler, whose empty ids sync every SimpleFIN account',
+        file: 'src/syncService.js',
+        anchor: 'if (ids.length === 0) return { outcomes: new Map(), sessionStuck: false };',
+        mutant: 'void 0;',
+        tests: 'syncSimpleFinBatch'
+    },
+    {
+        id: '598-fallback-on-any-error', ticket: '#598',
+        desc: 'any TypeError falls back to one request per account, spending the SimpleFIN quota',
+        file: 'src/lib/simpleFinBatch.js',
+        anchor: "return err instanceof TypeError && err.message === 'handler is not a function';",
+        mutant: 'return err instanceof TypeError;',
+        tests: 'simpleFinBatch'
+    },
+    {
+        id: '598-batch-retry-all', ticket: '#598',
+        desc: 'the batched retry requests every SimpleFIN account, not only the timed-out ones',
+        file: 'src/syncService.js',
+        anchor: 'const retry = await attemptSimpleFinBatch(batchRetry.map(([account]) => account));',
+        mutant: 'const retry = await attemptSimpleFinBatch(accounts.filter(a => batchOutcomes.has(a.id)));',
+        tests: 'syncSimpleFinBatch'
+    },
+    {
+        id: '598-late-batch-all-synced', ticket: '#598',
+        desc: 'a late batch response counts every account as synced, losing its per-account errors',
+        file: 'src/syncService.js',
+        anchor: ': mapBatchResults(batchAccounts, response, { late: lateResponse });',
+        mutant: ": new Map(ids.map(id => [id, { kind: 'synced', counts: null, late: true }]));",
+        tests: 'syncSimpleFinBatch'
+    },
+    {
         id: '578-delivered-failure-ignored', ticket: '#578',
         desc: 'a delivered Sync Failed is not remembered, so the same partial after it stays silent',
         file: 'src/services/notificationService.js',

@@ -55,7 +55,7 @@ describe('buildStartupRecord (#443)', () => {
             dashboardEnabled: true,
             dashboardAuth: 'basic',
             tls: false,
-            timeouts: { phaseTimeoutSeconds: 120, retryTimedOutAccounts: true },
+            timeouts: { phaseTimeoutSeconds: 120, retryTimedOutAccounts: true, batchSimpleFin: true },
             configSchemaVersion: CONFIG_SCHEMA_VERSION
         });
         expect(typeof r.actualApiVersion === 'string' || r.actualApiVersion === null).toBe(true);
@@ -129,6 +129,15 @@ describe('buildStartupRecord (#443)', () => {
         expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.retryTimedOutAccounts).toBe(false);
         delete cfg.sync;
         expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.retryTimedOutAccounts).toBe(true);
+    });
+
+    test('batchSimpleFin reports the global value, default true; schema version 3 (#598)', () => {
+        const cfg = makeConfig();
+        cfg.sync.batchSimpleFin = false;
+        expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.batchSimpleFin).toBe(false);
+        delete cfg.sync;
+        expect(buildStartupRecord(cfg, makeLogger(), {}).timeouts.batchSimpleFin).toBe(true);
+        expect(CONFIG_SCHEMA_VERSION).toBe(3);
     });
 
     test('UTC offset follows the configured timezone', () => {

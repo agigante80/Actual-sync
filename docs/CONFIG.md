@@ -149,17 +149,26 @@ Global synchronization behavior configuration. These settings apply to all serve
   - Limit: the Actual API cannot cancel a call. One that is still running after both waits is no longer tracked, so if it lands later it can close or disturb the following sync, which then fails and the one after recovers
   - A bank sync that times out (actual-sync's own 60 second limit) is given one more timeout to finish before the next account starts; if it is still running, the remaining accounts are skipped and reported as failed, and the final file sync and schedule alerts are skipped (Actual's shutdown syncs before closing). A bank sync that finishes during that extra wait counts as succeeded
   - A late call that finally finishes is logged with its phase and outcome
-  - Raise it for very large budgets on slow links. It does not change the bank sync limit: each account has 60 seconds, and for SimpleFIN (as for Pluggy, Akahu and Enable Banking) that limit is inside `@actual-app/api`, which reports SimpleFIN's as `TIMED_OUT` (see `retryTimedOutAccounts`)
+  - Raise it for very large budgets on slow links. It does not change the bank sync limits, which are inside `@actual-app/api`: the SimpleFIN batch (see `batchSimpleFin`) has 300 seconds, and an account synced on its own (other providers, or SimpleFIN with `batchSimpleFin: false`) has 60 seconds. SimpleFIN's limit is reported as `TIMED_OUT` (see `retryTimedOutAccounts`)
   - Can be overridden per server
   - Example: `300` (5 minutes)
 
 - **retryTimedOutAccounts** (optional, boolean, default: true)
   - Retries once, at the end of the run, each account whose bank sync failed with `TIMED_OUT`
-  - `TIMED_OUT` comes from `@actual-app/api`: its SimpleFIN request for one account gives up after 60 seconds, and that limit cannot be configured from actual-sync. A slow bridge usually answers in time on the second attempt, after the other accounts have synced
+  - `TIMED_OUT` comes from `@actual-app/api`: its SimpleFIN request gives up after 300 seconds for the batch (60 seconds for one account with `batchSimpleFin: false`), and that limit cannot be configured from actual-sync. A slow bridge usually answers in time on the second attempt, after the other accounts have synced
+  - Timed-out SimpleFIN accounts from the batch are retried together, in one batched request of only their ids, so a retry costs at most one more SimpleFIN request
   - Pluggy, Akahu and Enable Banking have the same 60 second limit inside `@actual-app/api`, but it reaches actual-sync as a plain network failure with no `TIMED_OUT` code, so those accounts are not retried
-  - One retry only, so a timed-out account usually adds up to 60 seconds to the run, or up to one more `phaseTimeoutSeconds` if the retry hangs past actual-sync's own limit. An account that recovers is reported as succeeded; one that times out again is reported as failed with "Operation timed out (TIMED_OUT)"
+  - One retry only, so a timed-out account adds up to 60 seconds to the run (300 seconds for the batched retry), or up to one more `phaseTimeoutSeconds` if the retry hangs past actual-sync's own limit. An account that recovers is reported as succeeded; one that times out again is reported as failed with "Operation timed out (TIMED_OUT)"
   - Never retries other errors, and retries nothing once a bank sync is stuck in the session (see `phaseTimeoutSeconds`)
   - `false` turns it off
+  - Can be overridden per server
+
+- **batchSimpleFin** (optional, boolean, default: true)
+  - Syncs all SimpleFIN accounts of a server in one batched request per run, instead of one request per account
+  - Why: SimpleFIN expects 24 requests a day or fewer, and requests for single accounts count against their own quota; over the warning level it disables the access token ([SimpleFIN developer guide](https://beta-bridge.simplefin.org/info/developers)). With 18 accounts synced twice a day, one request per account makes 36 requests a day. The batch also gets 300 seconds inside `@actual-app/api` where one account gets 60
+  - Each account is still reported on its own (history, dashboard, notifications). Other providers keep one request per account
+  - Uses an internal `@actual-app/api` handler (see `docs/architecture/0003-batch-simplefin-sync-through-internal-handler.md`). If an Actual version drops it, actual-sync logs `SimpleFIN batch sync unavailable; using one request per account` once per run and syncs per account
+  - `false` restores one request per account (the v1.26.0 behaviour)
   - Can be overridden per server
 
 - **schedule** (optional, string, default: "03 03 */2 * *")
@@ -418,7 +427,7 @@ The system merges per-server and global settings using these rules:
 
 1. If a property is specified in `server.sync`, it takes precedence
 2. If a property is not specified in `server.sync`, the global `sync` value is used
-3. You can override any combination of `schedule`, `maxRetries`, `baseRetryDelayMs`, `phaseTimeoutSeconds`, `retryTimedOutAccounts` and `autoRetry` (one, several, or all six)
+3. You can override any combination of `schedule`, `maxRetries`, `baseRetryDelayMs`, `phaseTimeoutSeconds`, `retryTimedOutAccounts`, `batchSimpleFin` and `autoRetry` (one, several, or all seven)
 4. Zero values (e.g., `maxRetries: 0`) are treated as explicit values, not fallbacks
 
 **Example:**

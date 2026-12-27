@@ -22,6 +22,7 @@ const { createAutoRetry } = require('./lib/autoRetry');
 const { timedActual, withTimeout, PhaseTimeoutError, LateCalls, prepareSession, DEFAULT_PHASE_TIMEOUT_SECONDS } = require('./lib/actualTimeouts');
 const { maybeRunScheduleAlerts, maybeDeliverScheduleAlerts, persistPaymentSnapshot } = require('./lib/scheduleAlertsStep');
 const { bankSyncCounts, describeResultLengths } = require('./lib/bankSyncCounts');
+const { mapBatchResults, failedOutcome, isMissingHandlerError } = require('./lib/simpleFinBatch');
 const { classifyError, ownFrames } = require('./lib/errorClassifier');
 const { buildStartupRecord } = require('./lib/startupRecord');
 const { installConsoleBridge } = require('./lib/consoleBridge');
@@ -110,6 +111,10 @@ const syncQueue = new SyncQueue({ logger: { info: (message, context) => logger?.
 const shutdownGate = createShutdownGate({ queue: syncQueue });
 // Actual API calls that timed out but are still running (#272). They share the
 // one Actual session with every later sync, so the queue waits for them.
+// Our guard on one simplefin-batch-sync call (#598): the handler's own 300 s
+// limit plus 10 s for importing the result. The margin is a heuristic, not a
+// measurement; a batch past it drains like any timed-out call (#284).
+const SIMPLEFIN_BATCH_TIMEOUT_MS = 310000;
 const lateActualCalls = new LateCalls({ logger: { info: (message, context) => logger?.info(message, context) } });
 try {
     const configLoader = new ConfigLoader();
@@ -295,6 +300,7 @@ function getSyncConfig(server) {
         schedule: server.sync?.schedule ?? globalSyncConfig.schedule,
         phaseTimeoutSeconds: server.sync?.phaseTimeoutSeconds ?? globalSyncConfig.phaseTimeoutSeconds ?? DEFAULT_PHASE_TIMEOUT_SECONDS,
         retryTimedOutAccounts: server.sync?.retryTimedOutAccounts ?? globalSyncConfig.retryTimedOutAccounts ?? true,
+        batchSimpleFin: server.sync?.batchSimpleFin ?? globalSyncConfig.batchSimpleFin ?? true,
         autoRetry: {
             enabled: server.sync?.autoRetry?.enabled ?? globalSyncConfig.autoRetry?.enabled ?? true,
             maxAttempts: server.sync?.autoRetry?.maxAttempts ?? globalSyncConfig.autoRetry?.maxAttempts ?? 1,
@@ -452,7 +458,9 @@ async function runSyncBank(server, options = {}) {
         // @actual-app/api prints warn/error to the global console whatever
         // `verbose` says; route it through our logger for this session. (#426)
         restoreConsole = installConsoleBridge(serverLogger, { verbose: config.logging?.actualApiVerbose === true });
-        await api.init({
+        // init resolves to the library object, whose send() reaches the
+        // internal simplefin-batch-sync handler (#598, ADR 0003).
+        const actualLib = await api.init({
             serverURL: url,
             password: password,
             dataDir: dataDir,
@@ -755,6 +763,64 @@ async function runSyncBank(server, options = {}) {
             }
         };
 
+        // Every syncable SimpleFIN account in one simplefin-batch-sync call
+        // (#598, ADR 0003): SimpleFIN expects 24 requests a day or fewer, and
+        // a batch gets 300 s inside @actual-app/api where one account gets 60 s.
+        // The handler resolves one entry per account, also when the whole batch
+        // fails (its TIMED_OUT and network errors arrive as entries); it
+        // rejects only when it is missing, when its account query throws, or
+        // when our guard fires. Returns { unavailable: true } when the handler
+        // is missing, else { outcomes: Map(id -> outcome), sessionStuck }.
+        const attemptSimpleFinBatch = async (batchAccounts) => {
+            const ids = batchAccounts.map(a => a.id);
+            // An empty ids array makes the handler sync EVERY SimpleFIN account
+            // in the budget, also those this run does not cover: never send one.
+            if (ids.length === 0) return { outcomes: new Map(), sessionStuck: false };
+            if (typeof actualLib?.send !== 'function') return { unavailable: true };
+            const timer = serverLogger.startTimer('simplefin-batch-sync');
+            serverLogger.info('Starting SimpleFIN batch sync', { batchAccounts: ids.length });
+            let settled = null; // { ok, value | error } once the call settles (#284)
+            let response;
+            let rejection = null;
+            let lateResponse = false;
+            let batchStuck = false;
+            try {
+                const batchCall = Promise.resolve().then(() => actualLib.send('simplefin-batch-sync', { ids }));
+                batchCall.then((value) => { settled = { ok: true, value }; }, (error) => { settled = { ok: false, error }; });
+                response = await withTimeout(batchCall, SIMPLEFIN_BATCH_TIMEOUT_MS, 'simplefinBatchSync', lateActualCalls);
+            } catch (batchError) {
+                if (isMissingHandlerError(batchError)) return { unavailable: true };
+                rejection = batchError;
+                if (batchError instanceof PhaseTimeoutError) {
+                    // Still running in the shared session: give it a phase
+                    // timeout, as a single bank sync gets (#284).
+                    const drained = await lateActualCalls.drain(phaseTimeoutMs);
+                    batchStuck = !drained;
+                    if (drained && settled?.ok) {
+                        rejection = null;
+                        response = settled.value;
+                        lateResponse = true;
+                    } else if (drained && settled) {
+                        rejection = settled.error;
+                    }
+                }
+            }
+            const elapsedMs = timer();
+            const mapped = rejection
+                ? new Map(ids.map(id => [id, failedOutcome(rejection)]))
+                : mapBatchResults(batchAccounts, response, { late: lateResponse });
+            const outcomes = new Map();
+            for (const [id, outcome] of mapped) {
+                outcomes.set(id, { ...outcome, sessionStuck: batchStuck, timer: () => elapsedMs });
+            }
+            serverLogger.info('SimpleFIN batch sync finished', {
+                batchAccounts: ids.length,
+                batchFailed: [...outcomes.values()].filter(o => o.kind === 'failed').length,
+                elapsedMs
+            });
+            return { outcomes, sessionStuck: batchStuck };
+        };
+
         // A TIMED_OUT failure comes from the provider's 60 s limit inside
         // @actual-app/api (not this file's withTimeout), so raising our own
         // limit cannot help; one retry after the other accounts can. Never
@@ -763,12 +829,57 @@ async function runSyncBank(server, options = {}) {
             syncConfig.retryTimedOutAccounts && outcome.kind === 'failed' && !outcome.sessionStuck &&
             outcome.failureInfo.code === 'TIMED_OUT';
 
+        const recordSkippedAccount = (skipped) => {
+            accountsFailed++;
+            failedAccounts.push({
+                id: skipped.id,
+                name: skipped.name,
+                error: 'Skipped: an earlier bank sync is still running in the session',
+                errorInfo: { category: 'timeout', safeMessage: 'Skipped: an earlier bank sync is still running in the session' }
+            });
+            recordAccountResult(skipped, 'failed');
+        };
+
         let sessionStuckAfterLoop = false;
         const timedOut = []; // [account, first outcome] held back for the retry (#577)
+        // SimpleFIN outcomes from the batch, recorded below in account order (#598)
+        let batchOutcomes = new Map();
         if (accounts && accounts.length > 0) {
+            const simpleFinAccounts = syncConfig.batchSimpleFin
+                ? accounts.filter(a => a.account_sync_source === 'simpleFin')
+                : [];
+            // With no SimpleFIN account (or batchSimpleFin off) this returns at
+            // once: the empty-ids guard inside is the only one, and it is tested.
+            const batch = await attemptSimpleFinBatch(simpleFinAccounts);
+            if (batch.unavailable) {
+                serverLogger.warn('SimpleFIN batch sync unavailable; using one request per account', {
+                    batchAccounts: simpleFinAccounts.length
+                });
+            } else {
+                batchOutcomes = batch.outcomes;
+            }
+            if (batch.sessionStuck) {
+                // The batch never settled: record its accounts as failed and
+                // skip every other account, retry and the final sync (#284).
+                let skippedCount = 0;
+                for (const account of accounts) {
+                    accountsProcessed++;
+                    if (batchOutcomes.has(account.id)) {
+                        recordBankOutcome(account, batchOutcomes.get(account.id));
+                    } else {
+                        recordSkippedAccount(account);
+                        skippedCount++;
+                    }
+                }
+                serverLogger.error('A timed-out SimpleFIN batch sync is still running; skipped the other accounts', {
+                    skipped: skippedCount
+                });
+                sessionStuckAfterLoop = true;
+            }
             for (const [accountIndex, account] of accounts.entries()) {
+                if (sessionStuckAfterLoop) break;
                 accountsProcessed++;
-                const outcome = await attemptBankSync(account);
+                const outcome = batchOutcomes.get(account.id) || await attemptBankSync(account);
                 if (isRetryableTimeout(outcome)) {
                     timedOut.push([account, outcome]);
                     serverLogger.info('Bank sync timed out; it will be retried once at the end of the run', {
@@ -781,17 +892,12 @@ async function runSyncBank(server, options = {}) {
                 if (outcome.sessionStuck) {
                     for (const skipped of accounts.slice(accountIndex + 1)) {
                         accountsProcessed++;
-                        accountsFailed++;
-                        failedAccounts.push({
-                            id: skipped.id,
-                            name: skipped.name,
-                            error: 'Skipped: an earlier bank sync is still running in the session',
-                            errorInfo: { category: 'timeout', safeMessage: 'Skipped: an earlier bank sync is still running in the session' }
-                        });
-                        recordAccountResult(skipped, 'failed');
+                        // A SimpleFIN account already has its batch result (#598).
+                        if (batchOutcomes.has(skipped.id)) recordBankOutcome(skipped, batchOutcomes.get(skipped.id));
+                        else recordSkippedAccount(skipped);
                     }
                     serverLogger.error('A timed-out bank sync is still running; skipped the remaining accounts', {
-                        skipped: accounts.length - accountIndex - 1
+                        skipped: accounts.slice(accountIndex + 1).filter(a => !batchOutcomes.has(a.id)).length
                     });
                     sessionStuckAfterLoop = true;
                     break;
@@ -804,7 +910,31 @@ async function runSyncBank(server, options = {}) {
                     skipped: timedOut.length
                 });
             }
-            for (const [account, firstOutcome] of timedOut) {
+            // Timed-out SimpleFIN accounts are retried together, in one batched
+            // call of only their ids (#598): one extra request at most.
+            const batchRetry = timedOut.filter(([account]) => batchOutcomes.has(account.id));
+            if (batchRetry.length > 0 && sessionStuckAfterLoop) {
+                for (const [account, firstOutcome] of batchRetry) recordBankOutcome(account, firstOutcome);
+            } else if (batchRetry.length > 0) {
+                serverLogger.info('Retrying timed-out SimpleFIN accounts in one batched request', { batchAccounts: batchRetry.length });
+                const retry = await attemptSimpleFinBatch(batchRetry.map(([account]) => account));
+                for (const [account, firstOutcome] of batchRetry) {
+                    const retried = retry.unavailable ? firstOutcome : retry.outcomes.get(account.id);
+                    if (retried.kind !== 'failed') {
+                        serverLogger.info('Bank sync succeeded on retry', { accountId: account.id, accountName: account.name });
+                    } else if (retried.failureInfo.code === 'TIMED_OUT') {
+                        serverLogger.info('Bank sync timed out again on retry', { accountId: account.id, accountName: account.name });
+                    } else {
+                        serverLogger.info('Bank sync failed on retry', { accountId: account.id, accountName: account.name });
+                    }
+                    recordBankOutcome(account, retried);
+                }
+                if (retry.sessionStuck) {
+                    serverLogger.error('A retried SimpleFIN batch sync is still running; skipped the remaining retries');
+                    sessionStuckAfterLoop = true;
+                }
+            }
+            for (const [account, firstOutcome] of timedOut.filter(([account]) => !batchOutcomes.has(account.id))) {
                 if (sessionStuckAfterLoop) {
                     recordBankOutcome(account, firstOutcome);
                     continue;

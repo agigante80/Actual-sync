@@ -39,6 +39,7 @@
     "maxRetries": 5,
     "baseRetryDelayMs": 3000,
     "retryTimedOutAccounts": true,
+    "batchSimpleFin": true,
     "schedule": "03 03 */2 * *",
     "autoRetry": {
       "enabled": true,
