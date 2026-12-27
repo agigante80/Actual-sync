@@ -25,7 +25,7 @@ describe('SimpleFIN batch sync (#598)', () => {
     afterEach(() => jest.dontMock('@actual-app/api'));
 
     test('one batch, mixed results', async () => {
-        const { recorded, actual, notified } = await runSync(['A', 'B', 'C', 'G'], { G: () => ok(1) }, drive(), {
+        const { recorded, actual, notified, loggers } = await runSync(['A', 'B', 'C', 'G'], { G: () => ok(1) }, drive(), {
             sources: SF,
             send: async () => [entry('A', { newTransactions: ['t1', 't2'] }), entry('B'), errEntry('C', 'ACCOUNT_NEEDS_ATTENTION')]
         });
@@ -37,6 +37,9 @@ describe('SimpleFIN batch sync (#598)', () => {
         ]);
         expect(notified.failedAccounts.map(a => a.id)).toEqual(['C']);
         expect(notified.failedAccounts[0].errorInfo.code).toBe('ACCOUNT_NEEDS_ATTENTION');
+        // C's failure names the batch request, not a runBankSync that never ran.
+        const failWarns = loggers.flatMap(l => l.warn.mock.calls).filter(c => c[1]?.accountId === 'C').map(c => c[0]);
+        expect(failWarns).toEqual(['SimpleFIN batch sync failed for account']);
     });
 
     test('whole batch times out, retried once together', async () => {
@@ -115,6 +118,14 @@ describe('SimpleFIN batch sync (#598)', () => {
         expect(batchCalls(actual)).toHaveLength(1);
         expect(recorded.status).toBe('success');
         expect(recorded.accountResults.every(r => r.countsKnown)).toBe(true);
+    });
+
+    test('elapsedMs is logged when performance logging is off (no-op timer)', async () => {
+        const slow = () => new Promise(res => setTimeout(() => res(['A', 'B'].map(id => entry(id))), 120000));
+        const { loggers } = await runSync(['A', 'B'], {}, drive(125), { sources: SF, send: slow, noopTimer: true });
+        const finished = loggers.flatMap(l => l.info.mock.calls).find(c => c[0] === 'SimpleFIN batch sync finished');
+        expect(finished[1].elapsedMs).toBeGreaterThanOrEqual(120000);
+        expect(finished[1].elapsedMs).toBeLessThan(125000);
     });
 
     test('fallback when the handler is missing', async () => {

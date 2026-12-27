@@ -22,11 +22,12 @@ function deferred() {
     return { promise, resolve, reject };
 }
 
-function makeLogger({ sinksThrow = false } = {}) {
+function makeLogger({ sinksThrow = false, noopTimer = false } = {}) {
     const l = {
         level: 'info',
         info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
-        startTimer: () => () => 1,
+        // noopTimer mirrors the real logger with logging.performance off.
+        startTimer: () => (noopTimer ? () => {} : () => 1),
         setBroadcastCallback: jest.fn(),
         security: jest.fn(),
         activeSinks: () => { if (sinksThrow) throw new TypeError('boom /srv/alice-private'); return ['console']; }
@@ -40,7 +41,7 @@ function makeLogger({ sinksThrow = false } = {}) {
  * `script(actual, advance)` drives the late settlements.
  * Resolves to { recorded, actual }.
  */
-async function runSync(accountIds, bankCalls, script, { failEvaluation = false, logging = {}, sinksThrow = false, sync = {}, serverSync, previousRun = null, sources = {}, send } = {}) {
+async function runSync(accountIds, bankCalls, script, { failEvaluation = false, logging = {}, sinksThrow = false, sync = {}, serverSync, previousRun = null, sources = {}, send, noopTimer = false } = {}) {
     jest.resetModules();
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'late-bank-'));
@@ -84,7 +85,7 @@ async function runSync(accountIds, bankCalls, script, { failEvaluation = false, 
         });
     });
     const loggers = [];
-    jest.doMock('../../lib/logger', () => ({ ...jest.requireActual('../../lib/logger'), createLogger: () => { const l = makeLogger({ sinksThrow }); loggers.push(l); return l; } }));
+    jest.doMock('../../lib/logger', () => ({ ...jest.requireActual('../../lib/logger'), createLogger: () => { const l = makeLogger({ sinksThrow, noopTimer }); loggers.push(l); return l; } }));
     jest.doMock('../../lib/versionInfo', () => ({
         fetchServerVersion: async () => null,
         getClientVersion: () => '1.0.0',

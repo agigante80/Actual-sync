@@ -740,7 +740,8 @@ async function runSyncBank(server, options = {}) {
             } else {
                 const { failure, failureInfo } = outcome;
                 const errorMsg = failureInfo.safeMessage;
-                serverLogger.warn('runBankSync threw error', {
+                // A batch outcome never called runBankSync: say which request failed.
+                serverLogger.warn(outcome.viaBatch ? 'SimpleFIN batch sync failed for account' : 'runBankSync threw error', {
                     accountId: account.id,
                     accountName: account.name,
                     error: failureInfo
@@ -777,6 +778,9 @@ async function runSyncBank(server, options = {}) {
             // in the budget, also those this run does not cover: never send one.
             if (ids.length === 0) return { outcomes: new Map(), sessionStuck: false };
             if (typeof actualLib?.send !== 'function') return { unavailable: true };
+            // startTimer returns a no-op when logging.performance is off (the
+            // default), so keep a clock of our own for elapsedMs.
+            const startedAt = Date.now();
             const timer = serverLogger.startTimer('simplefin-batch-sync');
             serverLogger.info('Starting SimpleFIN batch sync', { batchAccounts: ids.length });
             let settled = null; // { ok, value | error } once the call settles (#284)
@@ -805,13 +809,14 @@ async function runSyncBank(server, options = {}) {
                     }
                 }
             }
-            const elapsedMs = timer();
+            const timed = timer();
+            const elapsedMs = Number.isFinite(timed) ? timed : Date.now() - startedAt;
             const mapped = rejection
                 ? new Map(ids.map(id => [id, failedOutcome(rejection)]))
                 : mapBatchResults(batchAccounts, response, { late: lateResponse });
             const outcomes = new Map();
             for (const [id, outcome] of mapped) {
-                outcomes.set(id, { ...outcome, sessionStuck: batchStuck, timer: () => elapsedMs });
+                outcomes.set(id, { ...outcome, viaBatch: true, sessionStuck: batchStuck, timer: () => elapsedMs });
             }
             serverLogger.info('SimpleFIN batch sync finished', {
                 batchAccounts: ids.length,
