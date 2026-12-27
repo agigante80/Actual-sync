@@ -111,7 +111,7 @@ transaction counts (#391), `activity_only` is available (#392), and schedule exp
 getScheduleDates (#298).
 
 ## Phase: P7 v1.26 Quieter partial runs
-state: open
+state: done
 plan: docs/plans/p7-v1-26-quieter-partial-runs.md
 
 An outside report (#565) showed a partial sync notifying on every run: some accounts fail every
@@ -121,6 +121,21 @@ The 60 second limit is inside @actual-app/api, so a configurable actual-sync tim
 Add `notifyOnPartial` (always / changed / never), so a standing partial notifies once and a
 recovery sends one close-out (#578). #577 comes first: it removes the rotating failures, which
 `changed` would otherwise report as a new set on every run.
+
+Outcome: done (2026-12-27). #577 and #578 shipped in v1.26.0. The reporter then showed the
+remaining failures were SimpleFIN's 24 requests a day quota, which a retry cannot fix, so the rest
+of #565 became #598 (one batched SimpleFIN request per run, ADR 0003), shipped in v1.27.0 and
+carried by P8. #565 closed with a reply naming both releases.
+
+## Phase: P8 v1.27 SimpleFIN batch sync
+state: open
+plan: docs/plans/p8-v1-27-simplefin-batch-sync.md
+
+Fetch every SimpleFIN account in one request per run, so a budget with many SimpleFIN accounts
+stays under SimpleFIN's daily quota (#598, shipped in v1.27.0 through the internal
+`simplefin-batch-sync` handler, ADR 0003). The public API cannot do this and still report which
+account failed, so the upstream half is a pull request to actualbudget/actual (#599). Moving
+actual-sync to the public API (#600) stays in Backlog until an @actual-app/api release carries it.
 
 ## Phase: Backlog
 state: backlog
