@@ -56,7 +56,7 @@ jobs:
 
       # Autobuild attempts to build any compiled languages (not needed for JS)
       - name: 🏗️ Autobuild
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
       # Perform CodeQL Analysis
       - name: 🔒 Perform CodeQL Analysis
